@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import dayjs from 'dayjs';
 import { asyncHandler } from '../utils/asyncHandler';
-import { validateQuery } from '../middleware/validate';
+import { validateQuery, boolFlag } from '../middleware/validate';
 import { requireAuth } from '../middleware/auth';
 import { Invoice } from '../models/Invoice';
 import { Product } from '../models/Product';
@@ -449,7 +449,7 @@ router.get(
 const stockListQuery = z.object({
   search: z.string().optional(),
   category: z.string().optional(),
-  includeOutOfStock: z.coerce.boolean().optional(),
+  includeOutOfStock: boolFlag(),
 });
 
 /** Design-wise stock list — JSON. */

@@ -92,3 +92,38 @@ export async function removeStockSafe(lines: StockLine[]): Promise<void> {
     applied.push(line);
   }
 }
+
+/**
+ * Manual stock correction for one variant, as a single atomic update.
+ *  - `delta`: relative change via `$inc`, guarded so stock can't go negative. Concurrent sales are
+ *    preserved (the old read-modify-save could overwrite a sale made in between).
+ *  - `setTo`: absolute physical-count correction via `$set`.
+ * Returns false when the product/variant doesn't exist; throws when the result would be negative.
+ */
+export async function adjustStock(
+  productId: string,
+  variantId: string,
+  change: { delta?: number; setTo?: number },
+): Promise<boolean> {
+  if (change.setTo !== undefined) {
+    if (change.setTo < 0) throw ApiError.badRequest('Resulting stock cannot be negative');
+    const res = await Product.updateOne(
+      { _id: productId, 'variants._id': variantId },
+      { $set: { 'variants.$.quantity': change.setTo } },
+    );
+    return res.matchedCount === 1;
+  }
+
+  const delta = change.delta ?? 0;
+  const res = await Product.updateOne(
+    {
+      _id: productId,
+      variants: { $elemMatch: { _id: variantId, quantity: { $gte: Math.max(0, -delta) } } },
+    },
+    { $inc: { 'variants.$.quantity': delta } },
+  );
+  if (res.matchedCount === 1) return true;
+  const exists = await Product.exists({ _id: productId, 'variants._id': variantId });
+  if (!exists) return false;
+  throw ApiError.badRequest('Resulting stock cannot be negative');
+}

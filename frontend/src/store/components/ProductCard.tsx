@@ -1,6 +1,6 @@
 import { Link } from 'react-router-dom';
 import { formatCurrency } from '@/lib/format';
-import type { StoreProduct } from '../lib/storeApi';
+import { mediaThumb, type StoreProduct } from '../lib/storeApi';
 
 export function ProductCard({ p }: { p: StoreProduct }) {
   const hasCompare = !!p.compareAtPrice && p.compareAtPrice > p.price;
@@ -14,7 +14,7 @@ export function ProductCard({ p }: { p: StoreProduct }) {
     >
       <div className="relative aspect-square overflow-hidden bg-gray-100">
         {p.images[0] ? (
-          <img src={p.images[0]} alt={title} loading="lazy" className="h-full w-full object-cover transition duration-300 group-hover:scale-105" />
+          <img src={mediaThumb(p.images[0], 480)} alt={title} loading="lazy" decoding="async" className="h-full w-full object-cover transition duration-300 group-hover:scale-105" />
         ) : (
           <div className="flex h-full items-center justify-center text-gray-300">No image</div>
         )}

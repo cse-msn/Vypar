@@ -5,7 +5,7 @@ import { validateBody, validateQuery } from '../middleware/validate';
 import { requireAuth } from '../middleware/auth';
 import { ApiError } from '../utils/ApiError';
 import { Order } from '../models/Order';
-import { cancelOrder } from '../services/orders';
+import { cancelOrder, updateOrderStatus } from '../services/orders';
 import { paginationSchema, paginate, buildMeta } from '../utils/pagination';
 import { ORDER_STATUS, ORDER_PAYMENT_STATUS } from '../constants';
 
@@ -48,8 +48,8 @@ router.patch(
     }),
   ),
   asyncHandler(async (req, res) => {
-    const order = await Order.findByIdAndUpdate(req.params.id, req.body, { new: true, runValidators: true });
-    if (!order) throw ApiError.notFound('Order not found');
+    // Routed through the order service so cancelling returns stock and a cancelled order can't be reopened.
+    const order = await updateOrderStatus(req.params.id, req.body);
     res.json({ data: order });
   }),
 );

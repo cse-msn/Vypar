@@ -1,0 +1,5 @@
+{
+  "extends": "./tsconfig.json",
+  "//": "Production build: one-off scripts (seed, imports, backfills) run via tsx from src and are not shipped in dist. `npm run typecheck` still uses tsconfig.json, so they stay type-checked.",
+  "exclude": ["node_modules", "dist", "src/**/*.test.ts", "src/tests/**", "src/scripts/**"]
+}

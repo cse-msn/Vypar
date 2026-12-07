@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { asyncHandler } from '../utils/asyncHandler';
-import { validateBody, validateQuery } from '../middleware/validate';
+import { validateBody, validateQuery, boolFlag } from '../middleware/validate';
 import { requireAuth, requireRole } from '../middleware/auth';
 import { ApiError } from '../utils/ApiError';
 import { Product, type ProductDoc } from '../models/Product';
@@ -9,6 +9,7 @@ import { paginationSchema, paginate, buildMeta } from '../utils/pagination';
 import { escapeRegex } from '../utils/regex';
 import { generateLabelsPdf, type LabelItem } from '../services/labelPdf';
 import { env } from '../config/env';
+import { adjustStock } from '../services/stock';
 
 const router = Router();
 router.use(requireAuth);
@@ -83,8 +84,8 @@ const productInput = z.object({
 
 const listQuery = paginationSchema.extend({
   category: z.string().optional(),
-  includeInactive: z.coerce.boolean().optional(),
-  inStock: z.coerce.boolean().optional(),
+  includeInactive: boolFlag(),
+  inStock: boolFlag(),
 });
 
 /** List/search products. */
@@ -161,7 +162,7 @@ router.get(
       format: z.enum(['sheet', 'roll']).default('sheet'),
       w: z.coerce.number().min(20).max(150).optional(),
       h: z.coerce.number().min(10).max(150).optional(),
-      download: z.coerce.boolean().optional(),
+      download: boolFlag(),
     }),
   ),
   asyncHandler(async (req, res) => {
@@ -218,7 +219,7 @@ router.get(
       format: z.enum(['sheet', 'roll']).default('sheet'),
       w: z.coerce.number().min(20).max(150).optional(),
       h: z.coerce.number().min(10).max(150).optional(),
-      download: z.coerce.boolean().optional(),
+      download: boolFlag(),
     }),
   ),
   asyncHandler(async (req, res) => {
@@ -321,15 +322,41 @@ router.post(
   }),
 );
 
+/**
+ * Optional product fields that an edit may clear by sending `null` (JSON can't carry `undefined`, so
+ * without this a field once set — e.g. a sub-category — could never be emptied again).
+ */
+const CLEARABLE_FIELDS = new Set(
+  Object.entries(productInput.shape)
+    .filter(([, schema]) => schema instanceof z.ZodOptional)
+    .map(([key]) => key),
+);
+
 router.patch(
   '/:id',
+  (req, res, next) => {
+    // Pull `null` (= clear this field) out before validation; zod's optional() rejects null.
+    const unset: string[] = [];
+    if (req.body && typeof req.body === 'object') {
+      for (const [k, v] of Object.entries(req.body as Record<string, unknown>)) {
+        if (v !== null) continue;
+        // null on a required field means "leave unchanged" (never coerce it to 0 / "").
+        if (CLEARABLE_FIELDS.has(k)) unset.push(k);
+        delete (req.body as Record<string, unknown>)[k];
+      }
+    }
+    res.locals.unset = unset;
+    next();
+  },
   validateBody(productInput.partial().omit({ variants: true })),
   asyncHandler(async (req, res) => {
-    const product = await Product.findByIdAndUpdate(req.params.id, req.body, {
-      new: true,
-      runValidators: true,
-    });
+    // Load + save (instead of findByIdAndUpdate) so the model's document middleware — SKU/handle
+    // assignment in pre('validate') — and full validation run on edits too.
+    const product = await Product.findById(req.params.id);
     if (!product) throw ApiError.notFound('Product not found');
+    product.set(req.body);
+    for (const key of res.locals.unset as string[]) product.set(key, undefined);
+    await product.save();
     res.json({ data: product });
   }),
 );
@@ -348,9 +375,21 @@ router.post(
   }),
 );
 
+// Variant details only. Stock is NOT editable here — it changes through sales/purchases or the
+// atomic /adjust endpoint, so an edit form opened before a sale can't overwrite that sale.
+const variantPatch = variantInput
+  .omit({ quantity: true })
+  .partial()
+  .extend({
+    quantity: z
+      .unknown()
+      .refine((v) => v === undefined, 'Stock can only be changed with a stock adjustment')
+      .optional(),
+  });
+
 router.patch(
   '/:id/variants/:variantId',
-  validateBody(variantInput.partial()),
+  validateBody(variantPatch),
   asyncHandler(async (req, res) => {
     const product = await Product.findById(req.params.id);
     if (!product) throw ApiError.notFound('Product not found');
@@ -393,16 +432,9 @@ router.post(
   ),
   asyncHandler(async (req, res) => {
     const { delta, setTo } = req.body as { delta?: number; setTo?: number };
-    const product = await Product.findById(req.params.id);
-    if (!product) throw ApiError.notFound('Product not found');
-    const variant = product.variants.id(req.params.variantId);
-    if (!variant) throw ApiError.notFound('Variant not found');
-
-    const next = setTo !== undefined ? setTo : variant.quantity + (delta ?? 0);
-    if (next < 0) throw ApiError.badRequest('Resulting stock cannot be negative');
-    variant.quantity = next;
-    await product.save();
-    res.json({ data: product });
+    const found = await adjustStock(req.params.id, req.params.variantId, { delta, setTo });
+    if (!found) throw ApiError.notFound('Product or variant not found');
+    res.json({ data: await Product.findById(req.params.id) });
   }),
 );
 
@@ -410,8 +442,12 @@ router.delete(
   '/:id',
   requireRole('owner'),
   asyncHandler(async (req, res) => {
-    const product = await Product.findByIdAndUpdate(req.params.id, { active: false }, { new: true });
+    // Archive via the status field: the model derives `active` from `status` on every save, so
+    // setting only `active:false` would be undone by the next edit.
+    const product = await Product.findById(req.params.id);
     if (!product) throw ApiError.notFound('Product not found');
+    product.status = 'archived';
+    await product.save();
     res.json({ data: product, message: 'Product deactivated' });
   }),
 );

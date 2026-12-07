@@ -1,5 +1,5 @@
 import type { NextFunction, Request, Response } from 'express';
-import type { ZodSchema } from 'zod';
+import { z, type ZodSchema } from 'zod';
 import { ApiError } from '../utils/ApiError';
 
 type Part = 'body' | 'query' | 'params';
@@ -23,3 +23,17 @@ function validate(part: Part, schema: ZodSchema) {
 export const validateBody = (schema: ZodSchema) => validate('body', schema);
 export const validateQuery = (schema: ZodSchema) => validate('query', schema);
 export const validateParams = (schema: ZodSchema) => validate('params', schema);
+
+/**
+ * Boolean query/body flag. Unlike `z.coerce.boolean()` (which turns the string "false" into `true`,
+ * since any non-empty string is truthy), only "true"/"1"/"yes"/"on" mean true and
+ * "false"/"0"/"no"/"off"/"" mean false. Anything else is a validation error.
+ */
+export const boolFlag = () =>
+  z.preprocess((v) => {
+    if (typeof v === 'boolean' || v === undefined) return v;
+    const s = String(v).trim().toLowerCase();
+    if (['true', '1', 'yes', 'on'].includes(s)) return true;
+    if (['false', '0', 'no', 'off', ''].includes(s)) return false;
+    return v;
+  }, z.boolean().optional());

@@ -14,7 +14,6 @@ export default function Login() {
   const [phone, setPhone] = useState('');
   const [otp, setOtp] = useState('');
   const [name, setName] = useState('');
-  const [isNew, setIsNew] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const sendOtp = async (e: React.FormEvent) => {
@@ -24,7 +23,6 @@ export default function Login() {
     setBusy(true);
     try {
       const res = await requestOtp(phone.trim());
-      setIsNew(res.isNewCustomer);
       setStep('otp');
       // The OTP is the last 4 digits of the number (demo scheme, no message is sent).
       toast.success(res.devOtp ? `OTP: ${res.devOtp} (last 4 digits of your number)` : res.hint);
@@ -38,7 +36,6 @@ export default function Login() {
   const confirm = async (e: React.FormEvent) => {
     e.preventDefault();
     if (otp.trim().length < 4) return toast.error('Enter the 4-digit OTP');
-    if (isNew && !name.trim()) return toast.error('Please enter your name');
     setBusy(true);
     try {
       await verifyOtp(phone.trim(), otp.trim(), name.trim() || undefined);
@@ -80,23 +77,22 @@ export default function Login() {
             <span className="text-gray-600">{phone}</span>
             <button type="button" onClick={() => { setStep('phone'); setOtp(''); }} className="text-[#A61E57] underline">Change</button>
           </div>
-          {isNew && (
-            <label className="block">
-              <span className="text-sm font-medium">Your name</span>
-              <input
-                autoFocus
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Full name"
-                className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 outline-none focus:border-[#A61E57]"
-              />
-            </label>
-          )}
+          {/* Shown to everyone: the server doesn't reveal whether a number already has an account.
+              It is only used for a new account (or to replace a placeholder name). */}
+          <label className="block">
+            <span className="text-sm font-medium">Your name <span className="font-normal text-gray-400">(first time only)</span></span>
+            <input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Full name"
+              className="mt-1 w-full rounded-lg border border-gray-200 px-3 py-2 outline-none focus:border-[#A61E57]"
+            />
+          </label>
           <label className="block">
             <span className="text-sm font-medium">OTP</span>
             <input
               inputMode="numeric"
-              autoFocus={!isNew}
+              autoFocus
               value={otp}
               onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 4))}
               placeholder="4-digit OTP"

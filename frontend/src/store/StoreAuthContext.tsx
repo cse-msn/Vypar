@@ -4,13 +4,11 @@ import { storeApi, getStoreToken, setStoreToken, clearStoreToken, getAnonId, tra
 export interface StoreCustomer {
   _id: string;
   name: string;
-  email?: string;
   phone?: string;
 }
 
 export interface OtpRequestResult {
   sent: boolean;
-  isNewCustomer: boolean;
   hint: string;
   devOtp?: string;
 }

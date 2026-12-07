@@ -6,6 +6,8 @@ import { requireAuth } from '../middleware/auth';
 import { ApiError } from '../utils/ApiError';
 import { getStorage } from '../services/storage';
 import { ALLOWED_UPLOAD_MIME, mimeToExt, isVideoMime } from '../utils/mime';
+import { ensureVariant, isResizable, parseVariantWidth } from '../services/imageVariants';
+import { logger } from '../utils/logger';
 
 const router = Router();
 
@@ -45,16 +47,31 @@ router.post(
 
 /**
  * Serve a media file. Public + cacheable — product photos/videos are not sensitive.
- * Filenames are random UUIDs, so content is effectively immutable.
+ * Filenames are random UUIDs, so content is effectively immutable (safe for a year-long CDN cache).
+ *
+ * `?w=320|480|800|1200` returns a resized WebP of an image (generated once, then cached in storage),
+ * so storefront grids download tens of KB instead of the multi-MB original.
  */
 router.get(
   '/media/:file',
   asyncHandler(async (req, res) => {
-    // Guard the filename (no path traversal; must look like <uuid>.<ext>).
+    // Guard the filename (no path traversal; must look like <name>.<ext>, no leading dot).
     const file = req.params.file;
-    if (!/^[\w.-]+$/.test(file)) throw ApiError.badRequest('Invalid file name');
+    if (!/^[\w-][\w.-]*$/.test(file) || file.includes('..')) throw ApiError.badRequest('Invalid file name');
+
+    let key = `media/${file}`;
+    const width = parseVariantWidth(req.query.w);
+    if (width && isResizable(file)) {
+      try {
+        key = await ensureVariant(file, width);
+      } catch (err) {
+        // Missing original → 404 below; anything else (corrupt image) falls back to the original.
+        logger.warn(`Image variant failed for ${file}@${width}: ${err instanceof Error ? err.message : err}`);
+      }
+    }
+
     try {
-      const obj = await getStorage().getStream(`media/${file}`);
+      const obj = await getStorage().getStream(key);
       res.setHeader('Content-Type', obj.contentType);
       if (obj.contentLength) res.setHeader('Content-Length', obj.contentLength);
       res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');

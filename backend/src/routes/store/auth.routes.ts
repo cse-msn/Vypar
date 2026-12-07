@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { asyncHandler } from '../../utils/asyncHandler';
 import { validateBody } from '../../middleware/validate';
@@ -12,7 +13,34 @@ import { normalizePhone, isValidPhone, otpForPhone } from '../../utils/phone';
 
 const router = Router();
 
-const tokenFor = (c: CustomerDoc) => signCustomerToken({ sub: String(c._id), email: c.email ?? '', name: c.name });
+const tokenFor = (c: CustomerDoc) => signCustomerToken({ sub: String(c._id), email: '', name: c.name });
+
+/**
+ * The ONLY customer fields the storefront ever receives. The Customer collection is shared with the
+ * shop (in-store billing), so the full document holds staff notes, the balance owed, GSTIN, address
+ * and email — none of which may leak to whoever knows a phone number (OWASP A01: broken access control).
+ */
+export function toPublicCustomer(c: CustomerDoc) {
+  return { _id: String(c._id), id: String(c._id), name: c.name, phone: c.phone ?? c.whatsapp };
+}
+
+// The OTP is predictable by design (last 4 digits), so throttling is the main brake on someone
+// walking through phone numbers. Keyed per IP, plus per phone number on verify.
+const limiterOpts = {
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: { message: 'Too many attempts. Please wait a few minutes and try again.' } },
+} as const;
+const otpRequestLimiter = rateLimit({ ...limiterOpts, windowMs: 15 * 60 * 1000, max: 10 });
+const otpVerifyIpLimiter = rateLimit({ ...limiterOpts, windowMs: 15 * 60 * 1000, max: 10 });
+const otpVerifyPhoneLimiter = rateLimit({
+  ...limiterOpts,
+  windowMs: 15 * 60 * 1000,
+  max: 5,
+  skipSuccessfulRequests: true, // only failed attempts count towards the per-number lockout
+  keyGenerator: (req) => `phone:${normalizePhone(String(req.body?.phone ?? ''))}`,
+  message: { error: { message: 'Too many attempts for this number. Please try again in 15 minutes.' } },
+});
 
 // ─────────────────────────────── WhatsApp (phone) OTP login ───────────────────────────────
 // The storefront authenticates customers by their WhatsApp/mobile number with a 4-digit OTP.
@@ -24,17 +52,17 @@ const requestSchema = z.object({ phone: z.string().trim().min(1, 'Enter your Wha
 
 router.post(
   '/otp/request',
+  otpRequestLimiter,
   validateBody(requestSchema),
   asyncHandler(async (req, res) => {
     const digits = normalizePhone((req.body as z.infer<typeof requestSchema>).phone);
     if (!isValidPhone(digits)) throw ApiError.badRequest('Enter a valid 10-digit mobile number');
-    const existing = await Customer.findOne({ $or: [{ whatsapp: digits }, { phone: digits }] }).lean();
     // No message is sent — the OTP is the number's last 4 digits. We hint that in the response and,
-    // outside production, return the OTP itself to make testing easy.
+    // outside production, return the OTP itself to make testing easy. The response is identical for
+    // known and unknown numbers so it can't be used to check who is a customer.
     res.json({
       data: {
         sent: true,
-        isNewCustomer: !existing,
         hint: 'Enter the last 4 digits of your mobile number as the OTP.',
         ...(env.isProd ? {} : { devOtp: otpForPhone(digits) }),
       },
@@ -46,11 +74,13 @@ const verifySchema = z.object({
   phone: z.string().trim().min(1, 'Enter your WhatsApp number'),
   otp: z.string().trim().min(1, 'Enter the OTP'),
   name: z.string().trim().optional(),
-  anonymousId: z.string().trim().optional(),
+  anonymousId: z.string().trim().max(100).optional(),
 });
 
 router.post(
   '/otp/verify',
+  otpVerifyIpLimiter,
+  otpVerifyPhoneLimiter,
   validateBody(verifySchema),
   asyncHandler(async (req, res) => {
     const { phone, otp, name, anonymousId } = req.body as z.infer<typeof verifySchema>;
@@ -76,7 +106,7 @@ router.post(
     if (!customer.active) throw ApiError.unauthorized('This account is inactive');
 
     await stitchAnonymousEvents(anonymousId, String(customer._id));
-    res.json({ data: { token: tokenFor(customer), customer } });
+    res.json({ data: { token: tokenFor(customer), customer: toPublicCustomer(customer) } });
   }),
 );
 
@@ -86,7 +116,7 @@ router.get(
   asyncHandler(async (req, res) => {
     const customer = await Customer.findById(req.customer!.id);
     if (!customer) throw ApiError.notFound('Account not found');
-    res.json({ data: customer });
+    res.json({ data: toPublicCustomer(customer) });
   }),
 );
 

@@ -4,6 +4,7 @@ import { SlidersHorizontal, X, ArrowLeft, ChevronRight, Layers, Sparkles, AlertC
 import {
   storeApi,
   trackEvent,
+  mediaThumb,
   type StoreProduct,
   type StoreCollection,
   type StoreFilterOptions,
@@ -262,7 +263,8 @@ export default function Home() {
               >
                 {c.image && (
                   <img
-                    src={c.image}
+                    src={mediaThumb(c.image, 320)}
+                    loading="lazy"
                     alt={c.title}
                     className="absolute inset-0 h-full w-full object-cover transition duration-300 group-hover:scale-105"
                   />
@@ -345,7 +347,8 @@ export default function Home() {
                     >
                       {cat.image ? (
                         <img
-                          src={cat.image}
+                          src={mediaThumb(cat.image, 480)}
+                          loading="lazy"
                           alt={cat.name}
                           className="absolute inset-0 h-full w-full object-cover transition duration-300 group-hover:scale-105"
                         />

@@ -2,12 +2,13 @@ import { Order, type OrderDoc, type IShippingAddress } from '../models/Order';
 import { Product } from '../models/Product';
 import { nextSequence, formatNumber } from '../models/Counter';
 import { reserveStock, releaseStock, type StockLine } from './stock';
-import { validateDiscount, recordRedemption } from './discounts';
+import { validateDiscount, claimRedemption, releaseRedemption } from './discounts';
 import { resolveShippingFee } from './shipping';
 import { createRazorpayOrder, isRazorpayConfigured, verifyPaymentSignature } from './razorpay';
 import { ApiError } from '../utils/ApiError';
 import { round2 } from '../utils/money';
-import type { OrderPaymentMethod } from '../constants';
+import type { OrderPaymentMethod, OrderPaymentStatus, OrderStatus } from '../constants';
+import { logger } from '../utils/logger';
 
 export interface OrderLineInput {
   productId: string;
@@ -88,7 +89,15 @@ export async function createOrder(customerId: string, input: CreateOrderInput): 
 
   // Reserve stock first (atomic, all-or-nothing). Throws ApiError.conflict if short.
   await reserveStock(reserve);
+  let couponClaimed = false;
   try {
+    // Claim the coupon use atomically (respects the global limit under concurrency). A failure here
+    // aborts the order and returns the stock — it is no longer silently swallowed.
+    if (discountCode) {
+      await claimRedemption(discountCode);
+      couponClaimed = true;
+    }
+
     const seq = await nextSequence('order');
     const orderNumber = formatNumber('ORD', seq);
 
@@ -99,7 +108,7 @@ export async function createOrder(customerId: string, input: CreateOrderInput): 
       razorpayOrderId = rzp.id;
     }
 
-    const order = await Order.create({
+    return await Order.create({
       orderNumber,
       customer: customerId,
       items,
@@ -117,11 +126,12 @@ export async function createOrder(customerId: string, input: CreateOrderInput): 
       razorpayOrderId,
       placedAt: new Date(),
     });
-    if (discountCode) await recordRedemption(discountCode).catch(() => undefined);
-    return order;
   } catch (err) {
-    // Persisting failed — give the reserved stock back.
-    await releaseStock(reserve).catch(() => undefined);
+    // Persisting failed — give the reserved stock (and any claimed coupon use) back.
+    await releaseStock(reserve).catch((e) => logger.error(`Order rollback: stock release failed: ${e}`));
+    if (couponClaimed && discountCode) {
+      await releaseRedemption(discountCode).catch((e) => logger.error(`Order rollback: coupon release failed: ${e}`));
+    }
     throw err;
   }
 }
@@ -144,12 +154,24 @@ export async function confirmOnlinePayment(
   const ok = verifyPaymentSignature(order.razorpayOrderId, payment.razorpayPaymentId, payment.razorpaySignature);
   if (!ok) throw ApiError.badRequest('Payment could not be verified');
 
-  order.paymentStatus = 'paid';
-  order.status = 'confirmed';
-  order.razorpayPaymentId = payment.razorpayPaymentId;
-  order.razorpaySignature = payment.razorpaySignature;
-  await order.save();
-  return order;
+  await applyPayment(order._id, payment.razorpayPaymentId, payment.razorpaySignature);
+  return (await Order.findById(order._id))!;
+}
+
+/**
+ * Record a verified payment. Conditional updates make this idempotent and safe against the browser
+ * handshake and the webhook arriving at the same time, and it only advances `placed → confirmed` —
+ * a payment never resurrects a cancelled order or rewinds a shipped one.
+ */
+async function applyPayment(orderId: unknown, razorpayPaymentId: string, razorpaySignature?: string) {
+  const set: Record<string, unknown> = { paymentStatus: 'paid', razorpayPaymentId };
+  if (razorpaySignature) set.razorpaySignature = razorpaySignature;
+  await Order.updateOne({ _id: orderId, paymentStatus: { $ne: 'paid' } }, { $set: set });
+  await Order.updateOne({ _id: orderId, status: 'placed' }, { $set: { status: 'confirmed' } });
+  const after = await Order.findById(orderId, { status: 1, orderNumber: 1 }).lean();
+  if (after?.status === 'cancelled') {
+    logger.warn(`Payment received for cancelled order ${after.orderNumber} — refund it from the Razorpay dashboard`);
+  }
 }
 
 /** Mark an order paid from a verified webhook (authoritative, idempotent). */
@@ -157,24 +179,59 @@ export async function markOrderPaidByRazorpayOrderId(
   razorpayOrderId: string,
   razorpayPaymentId: string,
 ): Promise<void> {
-  const order = await Order.findOne({ razorpayOrderId });
+  const order = await Order.findOne({ razorpayOrderId }, { _id: 1, paymentStatus: 1 }).lean();
   if (!order || order.paymentStatus === 'paid') return;
-  order.paymentStatus = 'paid';
-  if (order.status === 'placed') order.status = 'confirmed';
-  order.razorpayPaymentId = razorpayPaymentId;
-  await order.save();
+  await applyPayment(order._id, razorpayPaymentId);
 }
 
-/** Cancel an order and return its reserved stock to inventory. */
+/**
+ * Cancel an order and return its reserved stock (and coupon use). The status flip is a single
+ * conditional update, so two concurrent cancels can't both release stock — only the winner does.
+ */
 export async function cancelOrder(orderId: string): Promise<OrderDoc> {
-  const order = await Order.findById(orderId);
-  if (!order) throw ApiError.notFound('Order not found');
-  if (order.status === 'cancelled') throw ApiError.badRequest('Order is already cancelled');
+  const order = await Order.findOneAndUpdate(
+    { _id: orderId, status: { $ne: 'cancelled' } },
+    { $set: { status: 'cancelled', cancelledAt: new Date() } },
+    { new: true },
+  );
+  if (!order) {
+    const exists = await Order.exists({ _id: orderId });
+    if (!exists) throw ApiError.notFound('Order not found');
+    throw ApiError.badRequest('Order is already cancelled');
+  }
   await releaseStock(
     order.items.map((i) => ({ productId: String(i.product), variantId: String(i.variantId), quantity: i.quantity })),
   );
-  order.status = 'cancelled';
-  order.cancelledAt = new Date();
-  await order.save();
+  if (order.discountCode) await releaseRedemption(order.discountCode);
+  return order;
+}
+
+/**
+ * Staff status / payment-status update. Cancelling goes through `cancelOrder` (so stock is returned),
+ * and a cancelled order can't be moved back to an active status (its stock was already released).
+ */
+export async function updateOrderStatus(
+  orderId: string,
+  patch: { status?: OrderStatus; paymentStatus?: OrderPaymentStatus },
+): Promise<OrderDoc> {
+  if (patch.status === 'cancelled') {
+    const current = await Order.findById(orderId, { status: 1 }).lean();
+    if (!current) throw ApiError.notFound('Order not found');
+    if (current.status !== 'cancelled') await cancelOrder(orderId);
+  } else if (patch.status) {
+    const res = await Order.updateOne(
+      { _id: orderId, status: { $ne: 'cancelled' } },
+      { $set: { status: patch.status } },
+    );
+    if (res.matchedCount !== 1) {
+      if (!(await Order.exists({ _id: orderId }))) throw ApiError.notFound('Order not found');
+      throw ApiError.badRequest('A cancelled order cannot be reopened — its stock has already been returned');
+    }
+  }
+  if (patch.paymentStatus) {
+    await Order.updateOne({ _id: orderId }, { $set: { paymentStatus: patch.paymentStatus } });
+  }
+  const order = await Order.findById(orderId);
+  if (!order) throw ApiError.notFound('Order not found');
   return order;
 }

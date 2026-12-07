@@ -23,8 +23,10 @@ router.post(
     }
 
     const event = req.body?.event as string | undefined;
-    // On a captured/authorized payment, mark the matching order paid (idempotent).
-    if (event === 'payment.captured' || event === 'payment.authorized') {
+    // Only a CAPTURED payment means the money is ours: `payment.authorized` can still expire or be
+    // voided without capture, so it must not mark the order paid. Orders are created with
+    // payment_capture=1 (auto-capture), so `payment.captured` follows a successful authorization.
+    if (event === 'payment.captured') {
       const entity = req.body?.payload?.payment?.entity;
       const razorpayOrderId: string | undefined = entity?.order_id;
       const paymentId: string | undefined = entity?.id;

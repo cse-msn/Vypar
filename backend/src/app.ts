@@ -4,12 +4,12 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import compression from 'compression';
-import morgan from 'morgan';
 import rateLimit from 'express-rate-limit';
 import { env } from './config/env';
 import routes from './routes';
 import { notFound, errorHandler } from './middleware/error';
 import { logger } from './utils/logger';
+import { requestId, requestLogger } from './utils/requestLog';
 
 export function createApp() {
   const app = express();
@@ -54,14 +54,19 @@ export function createApp() {
     }),
   );
   app.use(express.urlencoded({ extended: true }));
-  if (!env.isTest) app.use(morgan(env.isProd ? 'combined' : 'dev'));
+  // Request id + access log. Paths are logged as templates where they carry a secret (public invoice
+  // tokens), so log readers can't replay links — see utils/requestLog.ts.
+  app.use(requestId);
+  if (!env.isTest) app.use(requestLogger(env.isProd));
 
-  // General API rate limit.
+  // General API rate limit. Public media (product photos) is exempt: one storefront page loads dozens
+  // of images, which would otherwise exhaust a shopper's budget; it's cacheable, immutable content.
   const apiLimiter = rateLimit({
     windowMs: env.RATE_LIMIT_WINDOW_MINUTES * 60 * 1000,
     max: env.RATE_LIMIT_MAX,
     standardHeaders: true,
     legacyHeaders: false,
+    skip: (req) => req.method === 'GET' && req.path.startsWith('/media/'),
   });
   app.use('/api', apiLimiter, routes);
 

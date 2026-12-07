@@ -1,6 +1,7 @@
 import { Link, useNavigate } from 'react-router-dom';
 import { Trash2, Minus, Plus } from 'lucide-react';
 import { useCart } from '../CartContext';
+import { mediaThumb } from '../lib/storeApi';
 import { useStoreAuth } from '../StoreAuthContext';
 import { formatCurrency } from '@/lib/format';
 
@@ -26,7 +27,7 @@ export default function Cart() {
         {items.map((i) => (
           <div key={i.variantId} className="flex gap-3 rounded-xl border bg-white p-3">
             <div className="h-20 w-20 shrink-0 overflow-hidden rounded-lg bg-gray-100">
-              {i.image && <img src={i.image} alt="" className="h-full w-full object-cover" />}
+              {i.image && <img src={mediaThumb(i.image, 320)} alt="" className="h-full w-full object-cover" />}
             </div>
             <div className="min-w-0 flex-1">
               <p className="truncate font-medium">{i.productName}</p>

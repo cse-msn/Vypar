@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { asyncHandler } from '../utils/asyncHandler';
-import { validateBody, validateQuery } from '../middleware/validate';
+import { validateBody, validateQuery, boolFlag } from '../middleware/validate';
 import { requireAuth, requireRole } from '../middleware/auth';
 import { ApiError } from '../utils/ApiError';
 import { Customer } from '../models/Customer';
@@ -28,7 +28,7 @@ const customerInput = z.object({
 
 router.get(
   '/',
-  validateQuery(paginationSchema.extend({ includeInactive: z.coerce.boolean().optional() })),
+  validateQuery(paginationSchema.extend({ includeInactive: boolFlag() })),
   asyncHandler(async (req, res) => {
     const q = req.query as unknown as z.infer<typeof paginationSchema> & { includeInactive?: boolean };
     const filter: Record<string, unknown> = {};

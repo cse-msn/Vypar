@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { asyncHandler } from '../../utils/asyncHandler';
-import { validateQuery } from '../../middleware/validate';
+import { validateQuery, boolFlag } from '../../middleware/validate';
 import { ApiError } from '../../utils/ApiError';
 import { Types } from 'mongoose';
 import { Product, type ProductDoc } from '../../models/Product';
@@ -86,7 +86,7 @@ const SORTS: Record<string, Record<string, 1 | -1>> = {
 
 const listQuery = paginationSchema.extend({
   collection: z.string().optional(),
-  inStock: z.coerce.boolean().optional(),
+  inStock: boolFlag(),
   size: z.string().optional(),
   color: z.string().optional(),
   gher: z.coerce.number().optional(),

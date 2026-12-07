@@ -12,7 +12,12 @@ export const clearStoreToken = () => localStorage.removeItem(STORE_TOKEN_KEY);
 export function getAnonId(): string {
   let id = localStorage.getItem(ANON_KEY);
   if (!id) {
-    id = 'anon-' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+    // Unguessable id (it is used to stitch pre-login browsing to the account on login).
+    id =
+      'anon-' +
+      (typeof crypto !== 'undefined' && 'randomUUID' in crypto
+        ? crypto.randomUUID()
+        : Math.random().toString(36).slice(2) + Date.now().toString(36));
     localStorage.setItem(ANON_KEY, id);
   }
   return id;
@@ -92,6 +97,15 @@ export function loadRazorpay(): Promise<boolean> {
 export function openRazorpay(options: RazorpayOptions): void {
   if (!window.Razorpay) throw new Error('Razorpay is not loaded');
   new window.Razorpay(options).open();
+}
+
+/**
+ * Smaller WebP version of an uploaded product photo (`/api/media/<file>?w=`), generated and cached
+ * by the API. External URLs, videos and non-media paths are returned unchanged.
+ */
+export function mediaThumb(url: string | undefined, width: 320 | 480 | 800 | 1200): string | undefined {
+  if (!url || !/\/api\/media\/[^/?#]+\.(jpe?g|png|webp|avif|tiff?)$/i.test(url)) return url;
+  return `${url}?w=${width}`;
 }
 
 // Per-tab session id.

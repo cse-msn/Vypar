@@ -59,12 +59,16 @@ export default function Checkout() {
     };
   }, [addr.state, addr.pincode, subtotal]);
 
+  const baseShippingFee = selectedShip?.price ?? 0;
+
   const applyCode = async () => {
     const entered = code.trim();
     if (!entered) return;
     setApplying(true);
     try {
-      const r = await storeApi.post('/discounts/validate', { code: entered, subtotal, shippingFee: 0 });
+      // Send the real shipping fee so a free-shipping code previews correctly (the server
+      // recomputes everything again when the order is placed).
+      const r = await storeApi.post('/discounts/validate', { code: entered, subtotal, shippingFee: baseShippingFee });
       const d = r.data.data as { code: string; discountAmount: number; freeShipping: boolean };
       setCoupon({ code: d.code, discountAmount: d.discountAmount, freeShipping: d.freeShipping });
       toast.success(`Code ${d.code} applied`);
@@ -75,6 +79,29 @@ export default function Checkout() {
       setApplying(false);
     }
   };
+
+  // Re-check an applied code when the cart value or delivery option changes, so the preview matches
+  // what the server will charge (e.g. free-shipping only shows once a paid rate is selected).
+  const appliedCode = coupon?.code;
+  useEffect(() => {
+    if (!appliedCode) return;
+    let cancelled = false;
+    storeApi
+      .post('/discounts/validate', { code: appliedCode, subtotal, shippingFee: baseShippingFee })
+      .then((r) => {
+        if (cancelled) return;
+        const d = r.data.data as { code: string; discountAmount: number; freeShipping: boolean };
+        setCoupon({ code: d.code, discountAmount: d.discountAmount, freeShipping: d.freeShipping });
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setCoupon(null);
+        toast.error(getApiError(err).message);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [appliedCode, subtotal, baseShippingFee]);
 
   const removeCode = () => {
     setCoupon(null);
@@ -140,7 +167,7 @@ export default function Checkout() {
           order_id: payment.razorpayOrderId,
           name: 'MNM Fashion',
           description: `Order ${order.orderNumber}`,
-          prefill: { name: addr.name.trim(), contact: addr.phone.trim(), email: customer?.email || undefined },
+          prefill: { name: addr.name.trim(), contact: addr.phone.trim() },
           theme: { color: '#A61E57' },
           handler: async (resp) => {
             try {

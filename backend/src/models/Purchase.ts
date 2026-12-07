@@ -71,7 +71,9 @@ const purchaseSchema = new Schema<IPurchase>(
     cancelledAt: { type: Date },
     cancelledBy: { type: Schema.Types.ObjectId, ref: 'User' },
   },
-  { timestamps: true },
+  // optimisticConcurrency: a save fails (VersionError) if another request changed the purchase since it
+  // was loaded — so two concurrent edits can't both apply their stock deltas (see services/purchases).
+  { timestamps: true, optimisticConcurrency: true },
 );
 
 applyToJSON(purchaseSchema);

@@ -2,6 +2,7 @@ import { createApp } from './app';
 import { connectDB, disconnectDB } from './config/db';
 import { env } from './config/env';
 import { logger } from './utils/logger';
+import { runDbMaintenance } from './services/dbMaintenance';
 
 async function start() {
   await connectDB();
@@ -9,6 +10,11 @@ async function start() {
 
   const server = app.listen(env.PORT, () => {
     logger.info(`MNM Fashion API listening on http://localhost:${env.PORT} (${env.NODE_ENV})`);
+    // autoIndex is off in production, so build missing indexes + run idempotent data fixes here,
+    // in the background so a cold start still answers its first request quickly.
+    if (env.isProd) {
+      runDbMaintenance().catch((err) => logger.error('DB maintenance failed', err));
+    }
   });
 
   const shutdown = async (signal: string) => {

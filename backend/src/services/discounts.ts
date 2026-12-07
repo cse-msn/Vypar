@@ -73,7 +73,26 @@ export async function validateDiscount(rawCode: string, ctx: DiscountContext): P
   return { discount, discountAmount, freeShipping };
 }
 
-/** Increment the global redemption counter after an order using the code is committed. */
-export async function recordRedemption(code: string): Promise<void> {
-  await Discount.updateOne({ code: code.trim().toUpperCase() }, { $inc: { usageCount: 1 } });
+/**
+ * Atomically claim one use of a code. The increment is conditional on the global limit still having
+ * room, so two concurrent checkouts can never push `usageCount` past `usageLimit` (the earlier
+ * read-then-increment could). Throws when the limit was reached in the meantime.
+ */
+export async function claimRedemption(code: string): Promise<void> {
+  const res = await Discount.updateOne(
+    {
+      code: code.trim().toUpperCase(),
+      $or: [{ usageLimit: 0 }, { $expr: { $lt: ['$usageCount', '$usageLimit'] } }],
+    },
+    { $inc: { usageCount: 1 } },
+  );
+  if (res.modifiedCount !== 1) throw ApiError.badRequest('That code has reached its usage limit');
+}
+
+/** Give back a claimed use (order creation failed, or the order was cancelled). Never goes below 0. */
+export async function releaseRedemption(code: string): Promise<void> {
+  await Discount.updateOne(
+    { code: code.trim().toUpperCase(), usageCount: { $gt: 0 } },
+    { $inc: { usageCount: -1 } },
+  );
 }

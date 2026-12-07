@@ -9,6 +9,7 @@ import { getShopProfile } from './shopProfile';
 import { getStorage, invoicePdfKey } from './storage';
 import { ApiError } from '../utils/ApiError';
 import { round2, clamp } from '../utils/money';
+import { logger } from '../utils/logger';
 import type { PaymentMethod } from '../constants';
 
 export interface InvoiceLineInput {
@@ -142,9 +143,11 @@ export async function createInvoice(
     }
   };
 
+  let invoice: InvoiceDoc | undefined;
+  let customerCharged = false;
   try {
     const seq = await nextSequence('invoice');
-    const invoice = await Invoice.create({
+    invoice = await Invoice.create({
       invoiceNumber: formatNumber('INV', seq),
       customer: customerDoc?._id,
       customerSnapshot: snapshot,
@@ -166,10 +169,10 @@ export async function createInvoice(
       createdBy: user?.id,
     });
 
-    // 5) Ledger: customer now owes the full total.
+    // 5) Ledger: customer now owes the full total (atomic $inc — never read-modify-save a balance).
     if (customerDoc) {
-      customerDoc.balance = round2(customerDoc.balance + total);
-      await customerDoc.save();
+      await Customer.updateOne({ _id: customerDoc._id }, { $inc: { balance: total } });
+      customerCharged = true;
     }
 
     // 6) Apply any amount paid at billing time.
@@ -197,12 +200,21 @@ export async function createInvoice(
   } catch (err) {
     // Lost an idempotency race: another identical request already created the invoice.
     // Release our reservation so the net stock change is a single deduction.
-    if ((err as { code?: number }).code === 11000 && input.idempotencyKey) {
+    if ((err as { code?: number }).code === 11000 && input.idempotencyKey && !invoice) {
       await release();
       const existing = await Invoice.findOne({ idempotencyKey: input.idempotencyKey });
       if (existing) return { invoice: existing, duplicate: true };
     }
-    await release();
+    // Compensate: no orphan invoice, no stray customer balance, stock returned.
+    if (customerCharged && customerDoc) {
+      await Customer.updateOne({ _id: customerDoc._id }, { $inc: { balance: -total } }).catch((e) =>
+        logger.error(`Invoice rollback (customer balance) failed: ${e}`),
+      );
+    }
+    if (invoice) {
+      await Invoice.deleteOne({ _id: invoice._id }).catch((e) => logger.error(`Invoice rollback (delete) failed: ${e}`));
+    }
+    await release().catch((e) => logger.error(`Invoice rollback (stock) failed: ${e}`));
     throw err;
   }
 }
@@ -212,9 +224,24 @@ export async function cancelInvoice(
   user?: { id: string },
   reason?: string,
 ): Promise<InvoiceDoc> {
-  const invoice = await Invoice.findById(invoiceId);
-  if (!invoice) throw ApiError.notFound('Invoice not found');
-  if (invoice.status === 'cancelled') throw ApiError.badRequest('Invoice is already cancelled');
+  // Flip the status atomically first, so two concurrent cancels can't both return the stock, and a
+  // concurrent receipt (which only touches status:'confirmed' invoices) can't land on it afterwards.
+  const invoice = await Invoice.findOneAndUpdate(
+    { _id: invoiceId, status: { $ne: 'cancelled' } },
+    {
+      $set: {
+        status: 'cancelled',
+        cancelledAt: new Date(),
+        cancelReason: reason,
+        ...(user?.id ? { cancelledBy: user.id } : {}),
+      },
+    },
+    { new: true },
+  );
+  if (!invoice) {
+    if (!(await Invoice.exists({ _id: invoiceId }))) throw ApiError.notFound('Invoice not found');
+    throw ApiError.badRequest('Invoice is already cancelled');
+  }
 
   // Return the sold stock.
   await releaseStock(
@@ -230,12 +257,6 @@ export async function cancelInvoice(
   if (invoice.customer && invoice.balance > 0) {
     await Customer.updateOne({ _id: invoice.customer }, { $inc: { balance: -invoice.balance } });
   }
-
-  invoice.status = 'cancelled';
-  invoice.cancelledAt = new Date();
-  if (user?.id) invoice.cancelledBy = user.id as unknown as InvoiceDoc['cancelledBy'];
-  invoice.cancelReason = reason;
-  await invoice.save();
   return invoice;
 }
 

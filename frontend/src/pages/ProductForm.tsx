@@ -390,21 +390,34 @@ export default function ProductForm() {
         }
         await api.post('/products', { ...base, variants });
       } else {
-        await api.patch(`/products/${id}`, base);
+        // Cleared optional fields are sent as null so the server actually removes them
+        // (undefined is dropped by JSON, which used to leave the old value in place).
+        const patch = Object.fromEntries(Object.entries(base).map(([k, v]) => [k, v === undefined ? null : v]));
+        await api.patch(`/products/${id}`, patch);
         const originalIds = new Set((product?.variants ?? []).map((v) => v._id));
+        const originalQty = new Map((product?.variants ?? []).map((v) => [v._id, v.quantity]));
         const currentIds = new Set(values.variants.filter((v) => v._id).map((v) => v._id as string));
         for (const v of values.variants) {
-          const body = {
+          const details = {
             color: v.color.trim(),
             size: v.size.trim(),
             sku: v.sku?.trim() || undefined,
-            quantity: toNum(v.quantity) ?? 0,
             sellingPrice: toNum(v.sellingPrice),
             costPrice: toNum(v.costPrice),
             lowStockThreshold: toNum(v.lowStockThreshold),
           };
-          if (v._id) await api.patch(`/products/${id}/variants/${v._id}`, body);
-          else await api.post(`/products/${id}/variants`, body);
+          const qty = toNum(v.quantity) ?? 0;
+          if (v._id) {
+            await api.patch(`/products/${id}/variants/${v._id}`, details);
+            // Stock is applied as a DELTA against what the form loaded, via the atomic adjust
+            // endpoint — so a sale made while this form was open is not overwritten.
+            const delta = qty - (originalQty.get(v._id) ?? 0);
+            if (delta !== 0) {
+              await api.post(`/products/${id}/variants/${v._id}/adjust`, { delta, reason: 'Edited on product form' });
+            }
+          } else {
+            await api.post(`/products/${id}/variants`, { ...details, quantity: qty });
+          }
         }
         for (const oid of originalIds) if (!currentIds.has(oid)) await api.delete(`/products/${id}/variants/${oid}`);
       }

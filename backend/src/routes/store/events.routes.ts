@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import mongoose from 'mongoose';
 import { z } from 'zod';
+import rateLimit from 'express-rate-limit';
 import { asyncHandler } from '../../utils/asyncHandler';
 import { validateBody } from '../../middleware/validate';
 import { optionalCustomer } from '../../middleware/customerAuth';
@@ -8,6 +9,19 @@ import { StoreEvent } from '../../models/StoreEvent';
 import { STORE_EVENT_TYPES } from '../../constants';
 
 const router = Router();
+
+/** Keep at most this much free-form `meta` per event (keys and serialized size), so the public ingest can't be used to store arbitrary blobs. */
+const META_MAX_KEYS = 20;
+const META_MAX_BYTES = 2000;
+
+// The storefront batches events, so a real visitor sends only a few requests a minute.
+const ingestLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 30,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { error: { message: 'Too many events, slow down.' } },
+});
 
 const oid = (v?: string) => (v && mongoose.isValidObjectId(v) ? new mongoose.Types.ObjectId(v) : undefined);
 
@@ -20,7 +34,11 @@ const eventSchema = z.object({
   value: z.coerce.number().optional(),
   path: z.string().max(500).optional(),
   referrer: z.string().max(500).optional(),
-  meta: z.record(z.unknown()).optional(),
+  meta: z
+    .record(z.unknown())
+    .refine((m) => Object.keys(m).length <= META_MAX_KEYS, `meta can have at most ${META_MAX_KEYS} keys`)
+    .refine((m) => JSON.stringify(m).length <= META_MAX_BYTES, `meta must be under ${META_MAX_BYTES} bytes`)
+    .optional(),
 });
 
 const ingestSchema = z.object({
@@ -32,6 +50,7 @@ const ingestSchema = z.object({
 // Public ingest — works anonymously; attaches the customer when a valid token is sent.
 router.post(
   '/',
+  ingestLimiter,
   optionalCustomer,
   validateBody(ingestSchema),
   asyncHandler(async (req, res) => {

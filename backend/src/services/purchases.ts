@@ -5,6 +5,7 @@ import { nextSequence, formatNumber } from '../models/Counter';
 import { addStock, removeStockSafe, type StockInLine, type StockLine } from './stock';
 import { ApiError } from '../utils/ApiError';
 import { round2, clamp } from '../utils/money';
+import { logger } from '../utils/logger';
 
 export interface PurchaseLineInput {
   productId: string;
@@ -70,9 +71,10 @@ export async function createPurchase(
   // Receiving goods increases stock and refreshes each variant's latest cost.
   await addStock(stockIn);
 
+  let purchase: PurchaseDoc | undefined;
   try {
     const seq = await nextSequence('purchase');
-    const purchase = await Purchase.create({
+    purchase = await Purchase.create({
       purchaseNumber: formatNumber('PUR', seq),
       supplier: supplier._id,
       supplierBillNo: input.supplierBillNo,
@@ -88,12 +90,13 @@ export async function createPurchase(
       notes: input.notes,
       createdBy: user?.id,
     });
-    supplier.balance = round2(supplier.balance + balance);
-    await supplier.save();
+    // Atomic $inc — a read-modify-save here could lose a concurrent change to the same supplier.
+    await Supplier.updateOne({ _id: supplier._id }, { $inc: { balance } });
     return purchase;
   } catch (err) {
-    // Compensate the stock increment if persisting the purchase failed.
-    await removeStockSafe(stockIn).catch(() => undefined);
+    // Compensate everything applied so far, so a failed save leaves no half-recorded purchase.
+    await removeStockSafe(stockIn).catch((e) => logger.error(`Purchase rollback: stock removal failed: ${e}`));
+    if (purchase) await Purchase.deleteOne({ _id: purchase._id }).catch(() => undefined);
     throw err;
   }
 }
@@ -166,17 +169,6 @@ export async function updatePurchase(
     else if (delta < 0) decreases.push({ productId, variantId, quantity: -delta });
   }
 
-  // Risky op first: all-or-nothing, so if a decrease can't be satisfied nothing is applied.
-  await removeStockSafe(decreases);
-  try {
-    await addStock(increases);
-  } catch (err) {
-    await addStock(decreases).catch(() => undefined); // restore what we removed
-    throw err;
-  }
-  // Refresh each line's variant to this purchase's latest cost (quantity 0 = cost only).
-  await addStock(items.map((i) => ({ productId: String(i.product), variantId: String(i.variantId), quantity: 0, costPrice: i.costPrice })));
-
   // Totals.
   const subtotal = round2(items.reduce((s, i) => s + i.amount, 0));
   const discount = clamp(round2(input.discount ?? 0), 0, subtotal);
@@ -185,52 +177,92 @@ export async function updatePurchase(
   const amountPaid = clamp(round2(input.amountPaid ?? 0), 0, total);
   const balance = round2(total - amountPaid);
 
-  // Move the payable: reverse the old balance off the old supplier, apply the new one.
-  const oldSupplierId = String(purchase.supplier);
-  if (oldSupplierId === String(newSupplier._id)) {
-    newSupplier.balance = round2(newSupplier.balance - purchase.balance + balance);
-  } else {
-    await Supplier.updateOne({ _id: oldSupplierId }, { $inc: { balance: -purchase.balance } });
-    newSupplier.balance = round2(newSupplier.balance + balance);
+  // Risky op first: all-or-nothing, so if a decrease can't be satisfied nothing is applied.
+  await removeStockSafe(decreases);
+  try {
+    await addStock(increases);
+  } catch (err) {
+    await addStock(decreases).catch(() => undefined); // restore what we removed
+    throw err;
   }
-  await newSupplier.save();
 
-  purchase.supplier = newSupplier._id;
-  purchase.supplierBillNo = input.supplierBillNo;
-  if (input.date) purchase.date = input.date;
-  purchase.items = items;
-  purchase.subtotal = subtotal;
-  purchase.discount = discount;
-  purchase.tax = tax;
-  purchase.total = total;
-  purchase.amountPaid = amountPaid;
-  purchase.balance = balance;
-  purchase.notes = input.notes;
-  await purchase.save();
+  // Supplier payable moves by the difference (atomic $inc, never read-modify-save).
+  const oldSupplierId = String(purchase.supplier);
+  const oldBalance = purchase.balance;
+  const supplierMoves: { id: string; inc: number }[] =
+    oldSupplierId === String(newSupplier._id)
+      ? [{ id: oldSupplierId, inc: round2(balance - oldBalance) }]
+      : [
+          { id: oldSupplierId, inc: -oldBalance },
+          { id: String(newSupplier._id), inc: balance },
+        ];
+
+  try {
+    purchase.supplier = newSupplier._id;
+    purchase.supplierBillNo = input.supplierBillNo;
+    if (input.date) purchase.date = input.date;
+    purchase.items = items;
+    purchase.subtotal = subtotal;
+    purchase.discount = discount;
+    purchase.tax = tax;
+    purchase.total = total;
+    purchase.amountPaid = amountPaid;
+    purchase.balance = balance;
+    purchase.notes = input.notes;
+    // Optimistic concurrency: throws if someone else edited/cancelled this purchase meanwhile.
+    await purchase.save();
+  } catch (err) {
+    // Undo our stock deltas so the losing edit leaves inventory exactly as the winner set it.
+    await removeStockSafe(increases).catch((e) => logger.error(`Purchase edit rollback (increases) failed: ${e}`));
+    await addStock(decreases).catch((e) => logger.error(`Purchase edit rollback (decreases) failed: ${e}`));
+    if ((err as { name?: string }).name === 'VersionError') {
+      throw ApiError.conflict('This purchase was changed by someone else. Reload it and try again.');
+    }
+    throw err;
+  }
+
+  for (const m of supplierMoves) {
+    if (m.inc !== 0) await Supplier.updateOne({ _id: m.id }, { $inc: { balance: m.inc } });
+  }
+  // Refresh each line's variant to this purchase's latest cost (quantity 0 = cost only).
+  await addStock(items.map((i) => ({ productId: String(i.product), variantId: String(i.variantId), quantity: 0, costPrice: i.costPrice })));
   return purchase;
 }
 
 export async function cancelPurchase(purchaseId: string, user?: { id: string }): Promise<PurchaseDoc> {
-  const purchase = await Purchase.findById(purchaseId);
-  if (!purchase) throw ApiError.notFound('Purchase not found');
-  if (purchase.status === 'cancelled') throw ApiError.badRequest('Purchase is already cancelled');
-
-  // Remove the received stock; refuses if items were already sold.
-  await removeStockSafe(
-    purchase.items.map((i) => ({
-      productId: String(i.product),
-      variantId: String(i.variantId),
-      quantity: i.quantity,
-    })),
+  // Flip the status atomically first so two concurrent cancels can't both remove the stock.
+  const purchase = await Purchase.findOneAndUpdate(
+    { _id: purchaseId, status: { $ne: 'cancelled' } },
+    {
+      $set: { status: 'cancelled', cancelledAt: new Date(), ...(user?.id ? { cancelledBy: user.id } : {}) },
+      $inc: { __v: 1 }, // invalidate any in-flight edit (optimistic concurrency)
+    },
+    { new: true },
   );
+  if (!purchase) {
+    if (!(await Purchase.exists({ _id: purchaseId }))) throw ApiError.notFound('Purchase not found');
+    throw ApiError.badRequest('Purchase is already cancelled');
+  }
+
+  // Remove the received stock; refuses if items were already sold — then the cancel is undone.
+  try {
+    await removeStockSafe(
+      purchase.items.map((i) => ({
+        productId: String(i.product),
+        variantId: String(i.variantId),
+        quantity: i.quantity,
+      })),
+    );
+  } catch (err) {
+    await Purchase.updateOne(
+      { _id: purchase._id },
+      { $set: { status: 'received' }, $unset: { cancelledAt: 1, cancelledBy: 1 }, $inc: { __v: 1 } },
+    );
+    throw err;
+  }
 
   if (purchase.balance > 0) {
     await Supplier.updateOne({ _id: purchase.supplier }, { $inc: { balance: -purchase.balance } });
   }
-
-  purchase.status = 'cancelled';
-  purchase.cancelledAt = new Date();
-  if (user?.id) purchase.cancelledBy = user.id as unknown as PurchaseDoc['cancelledBy'];
-  await purchase.save();
   return purchase;
 }

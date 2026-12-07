@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
-import { storeApi, trackEvent, type StoreProduct } from '../lib/storeApi';
+import { storeApi, trackEvent, mediaThumb, type StoreProduct } from '../lib/storeApi';
 import { useCart } from '../CartContext';
 import { formatCurrency } from '@/lib/format';
 
@@ -81,7 +81,7 @@ export default function Product() {
       <div>
         <div className="aspect-square overflow-hidden rounded-xl border bg-gray-100">
           {gallery[img] ? (
-            <img src={gallery[img]} alt={p.name} className="h-full w-full object-cover" />
+            <img src={mediaThumb(gallery[img], 1200)} alt={p.name} className="h-full w-full object-cover" />
           ) : (
             <div className="flex h-full items-center justify-center text-gray-300">No image</div>
           )}
@@ -90,7 +90,7 @@ export default function Product() {
           <div className="mt-3 flex gap-2">
             {gallery.map((src, i) => (
               <button key={i} onClick={() => setImg(i)} className={`h-16 w-16 overflow-hidden rounded-lg border-2 ${i === img ? 'border-[#A61E57]' : 'border-transparent'}`}>
-                <img src={src} alt="" className="h-full w-full object-cover" />
+                <img src={mediaThumb(src, 320)} alt="" loading="lazy" className="h-full w-full object-cover" />
               </button>
             ))}
           </div>

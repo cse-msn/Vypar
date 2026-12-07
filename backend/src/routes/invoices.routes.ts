@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { asyncHandler } from '../utils/asyncHandler';
-import { validateBody, validateQuery } from '../middleware/validate';
+import { validateBody, validateQuery, boolFlag } from '../middleware/validate';
 import { requireAuth } from '../middleware/auth';
 import { ApiError } from '../utils/ApiError';
 import { Invoice } from '../models/Invoice';
@@ -37,7 +37,7 @@ const createSchema = z.object({
   discountPercent: z.coerce.number().min(0).max(100).optional(),
   discountAmount: z.coerce.number().min(0).optional(),
   taxPercent: z.coerce.number().min(0).max(100).optional(),
-  roundOff: z.coerce.boolean().optional(),
+  roundOff: boolFlag(),
   amountPaid: z.coerce.number().min(0).optional(),
   paymentMethod: z.enum(PAYMENT_METHODS).optional(),
   notes: z.string().trim().optional(),
