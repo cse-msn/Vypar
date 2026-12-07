@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Plus, Trash2, ArrowLeft, Truck } from 'lucide-react';
 import { toast } from 'sonner';
@@ -50,9 +50,12 @@ export default function PurchaseForm() {
   const [amountPaid, setAmountPaid] = useState(0);
   const [notes, setNotes] = useState('');
 
-  // Prefill when editing an existing purchase.
+  // Prefill once when editing an existing purchase. Without the guard, a background refetch (e.g. on
+  // window focus, or after another device saves) would reset the form and wipe the user's edits.
+  const prefilled = useRef(false);
   useEffect(() => {
-    if (!existing) return;
+    if (!existing || prefilled.current) return;
+    prefilled.current = true;
     setSupplierId(typeof existing.supplier === 'object' ? existing.supplier._id : existing.supplier);
     setBillNo(existing.supplierBillNo ?? '');
     setLines(
@@ -104,6 +107,8 @@ export default function PurchaseForm() {
   const submit = async () => {
     if (!supplierId) return toast.error('Select a supplier');
     if (lines.length === 0) return toast.error('Add at least one item');
+    const blankQty = lines.find((l) => !l.quantity || l.quantity < 1);
+    if (blankQty) return toast.error(`Enter a quantity of at least 1 for ${blankQty.designNumber} · ${blankQty.color}/${blankQty.size}`);
     const body = {
       supplierId,
       supplierBillNo: billNo.trim() || undefined,
@@ -190,11 +195,12 @@ export default function PurchaseForm() {
                     <div className="mt-2 grid grid-cols-3 gap-2">
                       <div>
                         <Label className="text-xs">Qty</Label>
-                        <Input inputMode="numeric" value={l.quantity} onChange={(e) => updateLine(l.key, { quantity: Math.max(1, Number(e.target.value) || 1) })} />
+                        {/* Allow an empty box while typing (0 = blank); the minimum of 1 is checked on save. */}
+                        <Input type="number" inputMode="numeric" min={1} step={1} value={l.quantity || ''} onChange={(e) => updateLine(l.key, { quantity: Math.max(0, Math.floor(Number(e.target.value) || 0)) })} />
                       </div>
                       <div>
                         <Label className="text-xs">Cost ₹</Label>
-                        <Input inputMode="decimal" value={l.costPrice} onChange={(e) => updateLine(l.key, { costPrice: Math.max(0, Number(e.target.value) || 0) })} />
+                        <Input type="number" inputMode="decimal" min={0} step="any" value={l.costPrice || ''} placeholder="0" onChange={(e) => updateLine(l.key, { costPrice: Math.max(0, Number(e.target.value) || 0) })} />
                       </div>
                       <div>
                         <Label className="text-xs">Amount</Label>
@@ -214,11 +220,11 @@ export default function PurchaseForm() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <Label>Discount ₹</Label>
-                  <Input inputMode="decimal" value={discount || ''} onChange={(e) => setDiscount(Number(e.target.value) || 0)} />
+                  <Input type="number" inputMode="decimal" min={0} step="any" value={discount || ''} onChange={(e) => setDiscount(Math.max(0, Number(e.target.value) || 0))} />
                 </div>
                 <div>
                   <Label>Tax ₹</Label>
-                  <Input inputMode="decimal" value={tax || ''} onChange={(e) => setTax(Number(e.target.value) || 0)} />
+                  <Input type="number" inputMode="decimal" min={0} step="any" value={tax || ''} onChange={(e) => setTax(Math.max(0, Number(e.target.value) || 0))} />
                 </div>
               </div>
               <div className="space-y-1.5 border-t pt-3 text-sm">
@@ -227,7 +233,7 @@ export default function PurchaseForm() {
               </div>
               <div>
                 <Label>Amount paid</Label>
-                <Input inputMode="decimal" value={amountPaid || ''} onChange={(e) => setAmountPaid(Number(e.target.value) || 0)} />
+                <Input type="number" inputMode="decimal" min={0} step="any" value={amountPaid || ''} onChange={(e) => setAmountPaid(Math.max(0, Number(e.target.value) || 0))} />
               </div>
               <div className="flex justify-between text-sm"><span className="text-muted-foreground">Balance payable</span><span className="font-semibold">{formatCurrency(balance)}</span></div>
               <Input placeholder="Notes (optional)" value={notes} onChange={(e) => setNotes(e.target.value)} />

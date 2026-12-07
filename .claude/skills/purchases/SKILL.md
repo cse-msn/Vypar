@@ -24,5 +24,11 @@ description: Work on MNM Fashion purchases (stock received from suppliers) — r
 
 ## Gotchas
 - A cancelled purchase can't be edited.
+- Reducing a line below what's still in stock (goods already sold) → 409 "Cannot reduce the quantity…" (edit-specific
+  wording; `removeStockSafe`'s own message talks about cancelling). Changing only cost/bill no./paid is never blocked.
+- **Deleted variants:** if a line's variant was deleted from the product after receiving, the edit keeps the saved
+  snapshot (cost can change, quantity can't → 400 naming the item) and skips its stock delta; dropping the line is allowed.
+- `PurchaseForm` prefills **once** (`prefilled` ref) so a TanStack refetch doesn't wipe in-progress edits; number
+  inputs allow a blank box while typing (qty ≥ 1 is checked on save) and decimals for cost/discount/tax/paid.
 - Verify any change by exercising create→edit→cancel and asserting variant quantity + supplier balance before/after
   (there's no DB transaction; correctness relies on the net-delta logic).

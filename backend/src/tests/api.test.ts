@@ -263,6 +263,146 @@ describe('Payments', () => {
   });
 });
 
+describe('Purchases', () => {
+  let supplier: any;
+  let product: any;
+  beforeAll(async () => {
+    await clearDatabase();
+    ({ auth } = await bootstrapOwner());
+    product = await createProduct({ designNumber: 'D700' }); // Red/36 = 10, Blue/38 = 5
+    supplier = (await auth(api().post('/api/suppliers')).send({ name: 'Surat Textiles' }).expect(201)).body.data;
+  });
+
+  const stockOf = async (variantIdx: number) =>
+    (await auth(api().get(`/api/products/${product._id}`)).expect(200)).body.data.variants[variantIdx].quantity;
+
+  // Mirrors the admin form: GET the purchase, rebuild the body from it, PUT it back.
+  const editLikeTheForm = async (id: string, change: (body: any) => void) => {
+    const existing = (await auth(api().get(`/api/purchases/${id}`)).expect(200)).body.data;
+    const body: any = {
+      supplierId: typeof existing.supplier === 'object' ? existing.supplier._id : existing.supplier,
+      supplierBillNo: existing.supplierBillNo || undefined,
+      items: existing.items.map((i: any) => ({
+        productId: i.product,
+        variantId: i.variantId,
+        quantity: i.quantity,
+        costPrice: i.costPrice,
+      })),
+      discount: existing.discount || undefined,
+      tax: existing.tax || undefined,
+      amountPaid: existing.amountPaid || undefined,
+      notes: existing.notes || undefined,
+    };
+    change(body);
+    return auth(api().put(`/api/purchases/${id}`)).send(body);
+  };
+
+  it('edits a received purchase: quantity, cost and amount paid', async () => {
+    const created = await auth(api().post('/api/purchases'))
+      .send({
+        supplierId: supplier._id,
+        supplierBillNo: 'ST-1',
+        items: [{ productId: product._id, variantId: product.variants[0]._id, quantity: 4, costPrice: 650 }],
+      })
+      .expect(201);
+    expect(await stockOf(0)).toBe(14);
+
+    const res = await editLikeTheForm(created.body.data._id, (b) => {
+      b.items[0].quantity = 6;
+      b.items[0].costPrice = 640;
+      b.amountPaid = 1000;
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.data.total).toBe(3840);
+    expect(res.body.data.balance).toBe(2840);
+    expect(await stockOf(0)).toBe(16);
+
+    // A second edit right after (version moved on) must also work.
+    const res2 = await editLikeTheForm(created.body.data._id, (b) => {
+      b.items[0].quantity = 5;
+      b.items.push({ productId: product._id, variantId: product.variants[1]._id, quantity: 2, costPrice: 500 });
+    });
+    expect(res2.status, JSON.stringify(res2.body)).toBe(200);
+    expect(await stockOf(0)).toBe(15);
+    expect(await stockOf(1)).toBe(7);
+
+    const sup = await auth(api().get(`/api/suppliers/${supplier._id}`)).expect(200);
+    expect(sup.body.data.supplier.balance).toBe(res2.body.data.balance);
+  });
+
+  it('still allows editing after some received stock was sold', async () => {
+    const created = await auth(api().post('/api/purchases'))
+      .send({
+        supplierId: supplier._id,
+        items: [{ productId: product._id, variantId: product.variants[1]._id, quantity: 3, costPrice: 500 }],
+      })
+      .expect(201);
+    // Sell everything of that variant.
+    const qty = await stockOf(1);
+    await auth(api().post('/api/invoices'))
+      .send({ items: [{ productId: product._id, variantId: product.variants[1]._id, quantity: qty }], amountPaid: 0 })
+      .expect(201);
+    expect(await stockOf(1)).toBe(0);
+
+    // Changing only the cost / bill number must not be blocked by the sale.
+    const res = await editLikeTheForm(created.body.data._id, (b) => {
+      b.items[0].costPrice = 480;
+      b.supplierBillNo = 'ST-2';
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.data.supplierBillNo).toBe('ST-2');
+
+    // Reducing the quantity of sold goods is refused with an edit-specific message (not "Cannot cancel").
+    const res2 = await editLikeTheForm(created.body.data._id, (b) => {
+      b.items[0].quantity = 1;
+    });
+    expect(res2.status).toBe(409);
+    expect(res2.body.error?.message ?? res2.body.message).toMatch(/Cannot reduce the quantity/);
+  });
+
+  it('allows editing a purchase whose variant was later deleted from the product', async () => {
+    const p = await createProduct({ designNumber: 'D701' });
+    const created = await auth(api().post('/api/purchases'))
+      .send({
+        supplierId: supplier._id,
+        items: [
+          { productId: p._id, variantId: p.variants[0]._id, quantity: 2, costPrice: 300 },
+          { productId: p._id, variantId: p.variants[1]._id, quantity: 1, costPrice: 300 },
+        ],
+      })
+      .expect(201);
+    // A variant can only be deleted at zero stock (e.g. all sold), so zero it first.
+    await auth(api().post(`/api/products/${p._id}/variants/${p.variants[1]._id}/adjust`)).send({ setTo: 0 }).expect(200);
+    await auth(api().delete(`/api/products/${p._id}/variants/${p.variants[1]._id}`)).expect(200);
+
+    // Unchanged orphan line + a change on the live line → saves; only the live variant's stock moves.
+    const before = (await auth(api().get(`/api/products/${p._id}`)).expect(200)).body.data.variants[0].quantity;
+    const res = await editLikeTheForm(created.body.data._id, (b) => {
+      b.items[0].quantity = 3;
+      b.items[1].costPrice = 280;
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.data.items).toHaveLength(2);
+    expect(res.body.data.total).toBe(3 * 300 + 280);
+    const after = (await auth(api().get(`/api/products/${p._id}`)).expect(200)).body.data.variants[0].quantity;
+    expect(after).toBe(before + 1);
+
+    // Changing the deleted line's quantity gets a clear message.
+    const bad = await editLikeTheForm(created.body.data._id, (b) => {
+      b.items[1].quantity = 5;
+    });
+    expect(bad.status).toBe(400);
+    expect(JSON.stringify(bad.body)).toMatch(/deleted from the product/);
+
+    // Removing the deleted line entirely is fine.
+    const dropped = await editLikeTheForm(created.body.data._id, (b) => {
+      b.items.splice(1, 1);
+    });
+    expect(dropped.status, JSON.stringify(dropped.body)).toBe(200);
+    expect(dropped.body.data.items).toHaveLength(1);
+  });
+});
+
 describe('Reports', () => {
   beforeAll(async () => {
     await clearDatabase();

@@ -127,14 +127,44 @@ export async function updatePurchase(
   const products = await Product.find({ _id: { $in: productIds } });
   const byId = new Map(products.map((p) => [String(p._id), p]));
 
+  const keyOf = (productId: string, variantId: string) => `${productId}:${variantId}`;
+  // Saved lines, so a line whose product/variant was deleted after receiving can still be carried over.
+  const oldLines = new Map<string, PurchaseDoc['items'][number]>();
+  for (const i of purchase.items) oldLines.set(keyOf(String(i.product), String(i.variantId)), i);
+  // Keys of lines whose variant no longer exists — they have no stock to adjust.
+  const orphanKeys = new Set<string>();
+
   const items: PurchaseDoc['items'] = [];
   for (const line of input.items) {
     if (!line.quantity || line.quantity < 1) throw ApiError.badRequest('Quantity must be at least 1');
-    const product = byId.get(line.productId);
-    if (!product) throw ApiError.badRequest(`Product not found: ${line.productId}`);
-    const variant = product.variants.id(line.variantId);
-    if (!variant) throw ApiError.badRequest(`Variant not found in design ${product.designNumber}`);
     const costPrice = round2(line.costPrice);
+    const product = byId.get(line.productId);
+    const variant = product?.variants.id(line.variantId);
+    if (!product || !variant) {
+      const key = keyOf(line.productId, line.variantId);
+      const old = oldLines.get(key);
+      if (!old) throw ApiError.badRequest(product ? `Variant not found in design ${product.designNumber}` : `Product not found: ${line.productId}`);
+      // The item was deleted from the catalogue after it was received: keep the saved snapshot.
+      // Its quantity can't change (there is no stock left to adjust), but cost can be corrected.
+      if (line.quantity !== old.quantity) {
+        throw ApiError.badRequest(
+          `${old.designNumber} · ${old.color}/${old.size} has been deleted from the product, so its quantity can't be changed. Keep the quantity at ${old.quantity} or remove the line.`,
+        );
+      }
+      orphanKeys.add(key);
+      items.push({
+        product: old.product,
+        variantId: old.variantId,
+        designNumber: old.designNumber,
+        productName: old.productName,
+        color: old.color,
+        size: old.size,
+        quantity: old.quantity,
+        costPrice,
+        amount: round2(costPrice * old.quantity),
+      });
+      continue;
+    }
     items.push({
       product: product._id,
       variantId: variant._id,
@@ -149,7 +179,6 @@ export async function updatePurchase(
   }
 
   // Net stock delta per product+variant (old purchase vs. new lines).
-  const keyOf = (productId: string, variantId: string) => `${productId}:${variantId}`;
   const oldQty = new Map<string, number>();
   for (const i of purchase.items) {
     const k = keyOf(String(i.product), String(i.variantId));
@@ -164,6 +193,12 @@ export async function updatePurchase(
   const decreases: StockLine[] = [];
   for (const k of new Set([...oldQty.keys(), ...newQty.keys()])) {
     const [productId, variantId] = k.split(':');
+    // A deleted variant has no stock: skip it (unchanged, or its line simply dropped from the purchase).
+    if (orphanKeys.has(k)) continue;
+    if (!newQty.has(k)) {
+      const p = await Product.findOne({ _id: productId, 'variants._id': variantId }, { _id: 1 }).lean();
+      if (!p) continue;
+    }
     const delta = (newQty.get(k) ?? 0) - (oldQty.get(k) ?? 0);
     if (delta > 0) increases.push({ productId, variantId, quantity: delta });
     else if (delta < 0) decreases.push({ productId, variantId, quantity: -delta });
@@ -178,7 +213,16 @@ export async function updatePurchase(
   const balance = round2(total - amountPaid);
 
   // Risky op first: all-or-nothing, so if a decrease can't be satisfied nothing is applied.
-  await removeStockSafe(decreases);
+  try {
+    await removeStockSafe(decreases);
+  } catch (err) {
+    if (err instanceof ApiError && err.statusCode === 409) {
+      throw ApiError.conflict(
+        'Cannot reduce the quantity (or remove an item): some of these received pieces have already been sold, so stock would go below zero.',
+      );
+    }
+    throw err;
+  }
   try {
     await addStock(increases);
   } catch (err) {
