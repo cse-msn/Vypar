@@ -16,9 +16,10 @@ A product field must be wired through every layer or it silently won't save. Tou
 4. **Form schema** (`schema` zod object) — fields are **strings** in the form; numbers are parsed with `toNum` on submit.
 5. **defaultValues** and the **edit-mode `reset(...)`** mapping (string-ify numbers: `x != null ? String(x) : ''`).
 6. **Submit payload** (`base` object in `onSubmit`) — `toNum(values.x)` for numbers; apparel-only fields are gated by `isApparel` (`APPAREL_CATEGORIES.includes(category)`).
-7. **UI** — add the input. Dropdowns use `Controller` + `Select`; numbers use the plain-text numeric inputs with `blockNonNumericKeys`/`sanitizeNumericPaste` (no spinner). Apparel-only fields go inside the `{showSubCategory && (...)}` fragment; always-on fields go in the main grid.
+7. **UI** — add the input. Dropdowns use `Controller` + `Select`; numbers use the plain-text numeric inputs with `blockNonNumericKeys`/`sanitizeNumericPaste` (no spinner). Apparel-only fields go inside the `{showApparelFields && (...)}` fragment (`showSubCategory` = apparel OR jewellery); always-on fields go in the main grid.
 
 ## Patterns already in the form
+- **Sub-categories:** apparel uses `SUB_CATEGORIES`; "Jewellery & Accessories" uses the grouped `JEWELLERY_SUB_CATEGORY_GROUPS` (heading = group, saved value = item, e.g. `Jhumka`). Changing category clears a sub-category from the other list.
 - **Dropdown from data:** category, sub-category, size group, and blouse-size pull options from constants or `useSizeGroups()`. Keep an existing saved value selectable even if it's no longer in the list.
 - **Required field:** add a zod `.min(1, 'X is required')`, include in `defaultValues`, and render `errors.x` under the input (see B2B/B2C price).
 - **Non-RHF state fields:** some fields are component state, not RHF — `images`/`videos`, `imageColors` (per-photo colour tags → saved as `imageColorTags: {image,color}[]`), `customFields`, `collectionsSel` (collection pill multi-select), and the `requiresShipping`/`allowBackorder` checkboxes. Init them in the edit-mode effect and include them in the `base` payload.

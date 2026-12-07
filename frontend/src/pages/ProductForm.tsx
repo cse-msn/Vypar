@@ -20,7 +20,7 @@ import { VariantGridEditor, type GridPayload } from '@/components/VariantGridEdi
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from '@/components/ui/select';
+import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem, SelectGroup, SelectLabel } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Spinner, LoadingScreen } from '@/components/ui/spinner';
@@ -68,6 +68,21 @@ const SUB_CATEGORIES = [
   'Dupatta',
   'Skirts',
 ] as const;
+
+// Navratri jewellery sub-categories, grouped (group = dropdown heading, item = saved subCategory value).
+const JEWELLERY_CATEGORY = 'Jewellery & Accessories';
+const JEWELLERY_SUB_CATEGORY_GROUPS: { group: string; items: string[] }[] = [
+  { group: 'Earrings', items: ['Jhumka', 'Chandbali', 'Afghani Earrings', 'Oxidised Earrings', 'Tribal Earrings', 'Dangler Earrings', 'Stud Earrings'] },
+  { group: 'Necklaces', items: ['Choker', 'Long Necklace', 'Oxidised Necklace', 'Tribal Necklace', 'Hasli', 'Necklace Sets'] },
+  { group: 'Bangles & Bracelets', items: ['Oxidised Bangles', 'Kadas', 'Adjustable Bracelets', 'Thread Bangles', 'Hand Cuffs'] },
+  { group: 'Head Jewellery', items: ['Maang Tikka', 'Borla', 'Matha Patti', 'Passa', 'Hair Accessories'] },
+  { group: 'Waist Jewellery', items: ['Kamarbandh', 'Waist Belt', 'Oxidised Waist Chain'] },
+  { group: 'Hand Jewellery', items: ['Hathphool', 'Haath Panja', 'Finger Rings', 'Ring Bracelets'] },
+  { group: 'Foot Jewellery', items: ['Payal', 'Anklets', 'Toe Rings'] },
+  { group: 'Jewellery Sets', items: ['2-Piece Sets', '3-Piece Sets', '5-Piece Sets', 'Complete Navratri Sets'] },
+  { group: 'Nose Jewellery', items: ['Nath', 'Nose Pins', 'Nose Rings'] },
+];
+const JEWELLERY_SUB_CATEGORIES: readonly string[] = JEWELLERY_SUB_CATEGORY_GROUPS.flatMap((g) => g.items);
 
 const variantSchema = z.object({
   _id: z.string().optional(),
@@ -191,6 +206,7 @@ export default function ProductForm() {
     reset,
     watch,
     setValue,
+    getValues,
     formState: { errors, isSubmitting },
   } = useForm<FormValues>({
     resolver: zodResolver(schema),
@@ -290,9 +306,13 @@ export default function ProductForm() {
   );
   const photoColorOptions = variantColors.length ? variantColors : colorNames;
 
-  // Show the sub-category dropdown only for apparel categories.
+  // Sub-category dropdown: apparel list for clothing, grouped Navratri list for jewellery.
+  // The apparel-only attributes (dupatta, gher, …) stay keyed on `showApparelFields`.
   const selectedCategory = watch('category');
-  const showSubCategory = !!selectedCategory && APPAREL_CATEGORIES.includes(selectedCategory);
+  const showApparelFields = !!selectedCategory && APPAREL_CATEGORIES.includes(selectedCategory);
+  const isJewellery = selectedCategory === JEWELLERY_CATEGORY;
+  const showSubCategory = showApparelFields || isJewellery;
+  const subCategoryOptions: readonly string[] = isJewellery ? JEWELLERY_SUB_CATEGORIES : SUB_CATEGORIES;
 
   // Surface validation failures (otherwise a hidden invalid field makes "Create" do nothing).
   const firstError = (o: unknown): string | undefined => {
@@ -311,13 +331,14 @@ export default function ProductForm() {
 
   const onSubmit = async (values: FormValues) => {
     const isApparel = !!values.category && APPAREL_CATEGORIES.includes(values.category);
+    const hasSubCategory = isApparel || values.category === JEWELLERY_CATEGORY;
     const base = {
       designNumber: values.designNumber.trim(),
       name: values.name.trim(),
       category: values.category || undefined,
       gender: values.gender || undefined,
-      // Sub-category and the apparel attributes below only apply to apparel categories.
-      subCategory: (isApparel && values.subCategory) || undefined,
+      // Sub-category applies to apparel and jewellery; the attributes below only to apparel.
+      subCategory: (hasSubCategory && values.subCategory) || undefined,
       dupatta: (isApparel && values.dupatta) || undefined,
       dupattaHeight: isApparel ? toNum(values.dupattaHeight) : undefined,
       backOpening: (isApparel && values.backOpening) || undefined,
@@ -484,7 +505,16 @@ export default function ProductForm() {
                 control={control}
                 name="category"
                 render={({ field }) => (
-                  <Select value={field.value || ''} onValueChange={field.onChange}>
+                  <Select
+                    value={field.value || ''}
+                    onValueChange={(v) => {
+                      // Switching between apparel and jewellery: drop a sub-category that belongs to the other list.
+                      const sub = getValues('subCategory');
+                      const nextOptions: readonly string[] = v === JEWELLERY_CATEGORY ? JEWELLERY_SUB_CATEGORIES : SUB_CATEGORIES;
+                      if (sub && !nextOptions.includes(sub)) setValue('subCategory', '');
+                      field.onChange(v);
+                    }}
+                  >
                     <SelectTrigger><SelectValue placeholder="Select category" /></SelectTrigger>
                     <SelectContent>
                       {/* Keep an existing product's legacy category selectable even if it's not in the list. */}
@@ -528,19 +558,28 @@ export default function ProductForm() {
                       <SelectTrigger><SelectValue placeholder="Select sub-category" /></SelectTrigger>
                       <SelectContent>
                         {/* Keep an existing product's saved value selectable even if it's not in the list. */}
-                        {field.value && !SUB_CATEGORIES.includes(field.value as (typeof SUB_CATEGORIES)[number]) && (
+                        {field.value && !subCategoryOptions.includes(field.value) && (
                           <SelectItem value={field.value}>{field.value}</SelectItem>
                         )}
-                        {SUB_CATEGORIES.map((s) => (
-                          <SelectItem key={s} value={s}>{s}</SelectItem>
-                        ))}
+                        {isJewellery
+                          ? JEWELLERY_SUB_CATEGORY_GROUPS.map((g) => (
+                              <SelectGroup key={g.group}>
+                                <SelectLabel>{g.group}</SelectLabel>
+                                {g.items.map((s) => (
+                                  <SelectItem key={s} value={s}>{s}</SelectItem>
+                                ))}
+                              </SelectGroup>
+                            ))
+                          : SUB_CATEGORIES.map((s) => (
+                              <SelectItem key={s} value={s}>{s}</SelectItem>
+                            ))}
                       </SelectContent>
                     </Select>
                   )}
                 />
               </div>
             )}
-            {showSubCategory && (
+            {showApparelFields && (
               <>
                 <div>
                   <Label>Dupatta</Label>
