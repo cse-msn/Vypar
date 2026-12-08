@@ -31,7 +31,7 @@ import type { CustomField } from '@/types';
 const CATEGORIES = [
   'Girls ( 6 month to 15 year )',
   'Boys ( 6 month to 15 year )',
-  'Kids ( Boys & Girls - Common - Unisex )',
+  'Kids Unisex',
   'Men',
   'Women',
   'Men & Women ( Common - Unisex )',
@@ -51,7 +51,7 @@ const B2C_FROM_PURCHASE = 2.1; // 210%
 const APPAREL_CATEGORIES: readonly string[] = [
   'Girls ( 6 month to 15 year )',
   'Boys ( 6 month to 15 year )',
-  'Kids ( Boys & Girls - Common - Unisex )',
+  'Kids Unisex',
   'Men',
   'Women',
   'Men & Women ( Common - Unisex )',
@@ -207,6 +207,7 @@ export default function ProductForm() {
     watch,
     setValue,
     getValues,
+    setError,
     formState: { errors, isSubmitting },
   } = useForm<FormValues>({
     resolver: zodResolver(schema),
@@ -447,7 +448,13 @@ export default function ProductForm() {
       toast.success(isEdit ? 'Product updated' : 'Product created');
       navigate('/products');
     } catch (err) {
-      toast.error(getApiError(err).message);
+      const message = getApiError(err).message;
+      // Duplicate design number → also flag the field itself, so it's clear what to change.
+      if (/design number/i.test(message) || /designNumber/.test(message)) {
+        setError('designNumber', { type: 'server', message: /designNumber/.test(message) ? 'This design number is already used by another product' : message });
+        document.getElementById('designNumber')?.focus();
+      }
+      toast.error(message);
     }
   };
 

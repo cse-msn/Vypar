@@ -16,7 +16,7 @@ const CATEGORY_RULES: { category: string; match: Record<string, unknown> }[] = [
   { category: 'Jewellery & Accessories', match: { $or: [{ tags: /jewel/i }, { name: /jewel|necklace|earring|bangle|bracelet|haar|pendant|chain/i }] } },
   { category: 'Girls ( 6 month to 15 year )', match: { gender: 'Girls' } },
   { category: 'Boys ( 6 month to 15 year )', match: { gender: 'Boys' } },
-  { category: 'Kids ( Boys & Girls - Common - Unisex )', match: { gender: 'Kids ( boys and girls )' } },
+  { category: 'Kids Unisex', match: { gender: 'Kids ( boys and girls )' } },
   { category: 'Women', match: { gender: 'Female' } },
   { category: 'Men', match: { gender: 'Male' } },
   { category: 'Men & Women ( Common - Unisex )', match: { gender: 'Unisex ( Male and female )' } },
@@ -58,7 +58,7 @@ async function main() {
       { category: 'Boys ( 6 month to 15 year )', subs: ['Kediya', 'Dhoti'] },
       { category: 'Men', subs: ['Kurta'] },
       { category: 'Women', subs: ['Blouse', 'Dupatta'] },
-      { category: 'Kids ( Boys & Girls - Common - Unisex )', subs: ['Jacket'] },
+      { category: 'Kids Unisex', subs: ['Jacket'] },
     ];
     for (const { category, subs } of SUB_TO_CAT) {
       const res = await Product.updateMany({ ...noCat, subCategory: { $in: subs } }, { $set: { category } });

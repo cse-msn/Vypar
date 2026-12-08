@@ -311,12 +311,30 @@ function assertUniqueVariants(variants: { color: string; size: string }[]) {
   }
 }
 
+/**
+ * Refuse a design number already used by another product (archived ones included). The unique index
+ * enforces this too, but it may be missing in production (autoIndex is off, and it can't build while
+ * duplicates exist) — so check explicitly and give the user a clear message naming the clash.
+ */
+async function assertDesignNumberFree(designNumber: string, exceptId?: string) {
+  const normalized = designNumber.trim().toUpperCase();
+  const clash = await Product.findOne(
+    { designNumber: normalized, ...(exceptId ? { _id: { $ne: exceptId } } : {}) },
+    { name: 1, designNumber: 1, status: 1 },
+  ).lean();
+  if (clash) {
+    const archived = clash.status === 'archived' ? ' (archived)' : '';
+    throw ApiError.conflict(`Design number ${normalized} is already used by "${clash.name}"${archived}. Use a different design number.`);
+  }
+}
+
 router.post(
   '/',
   validateBody(productInput),
   asyncHandler(async (req, res) => {
     const body = req.body as z.infer<typeof productInput>;
     assertUniqueVariants(body.variants);
+    await assertDesignNumberFree(body.designNumber);
     const product = await Product.create(body);
     res.status(201).json({ data: product });
   }),
@@ -354,6 +372,8 @@ router.patch(
     // assignment in pre('validate') — and full validation run on edits too.
     const product = await Product.findById(req.params.id);
     if (!product) throw ApiError.notFound('Product not found');
+    const nextDesign = (req.body as { designNumber?: string }).designNumber;
+    if (nextDesign) await assertDesignNumberFree(nextDesign, String(product._id));
     product.set(req.body);
     for (const key of res.locals.unset as string[]) product.set(key, undefined);
     await product.save();

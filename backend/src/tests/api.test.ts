@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { startTestServer, stopTestServer, clearDatabase, api, bootstrapOwner } from './helpers';
+import { Product } from '../models/Product';
+import { runDataMigrations, LEGACY_KIDS_UNISEX_CATEGORY } from '../services/dbMaintenance';
 
 let auth: (req: any) => any;
 
@@ -96,6 +98,35 @@ describe('Products & stock lookup', () => {
     await auth(api().post(`/api/products/${product._id}/variants`))
       .send({ color: 'Red', size: '36', quantity: 1 })
       .expect(400);
+  });
+
+  it('refuses a design number already used by another product (even without the unique index)', async () => {
+    // Production may lack the unique index (autoIndex off), so the route must check by itself.
+    await Product.collection.dropIndex('designNumber_1').catch(() => undefined);
+    try {
+      const dup = await auth(api().post('/api/products'))
+        .send({ designNumber: ' d104 ', name: 'Another Kurti', sellingPrice: 900, b2bPrice: 900, b2cPrice: 1200, variants: [{ color: 'Green', size: '40', quantity: 1 }] });
+      expect(dup.status).toBe(409);
+      expect(dup.body.error?.message ?? dup.body.message).toMatch(/Design number D104 is already used by "Anarkali Kurti"/);
+      expect(await Product.countDocuments({ designNumber: 'D104' })).toBe(1);
+
+      // Renaming another product onto an existing design number is refused too…
+      const other = await Product.findOne({ designNumber: 'D200' });
+      await auth(api().patch(`/api/products/${other!._id}`)).send({ designNumber: 'D104' }).expect(409);
+      // …while saving a product with its own unchanged design number still works.
+      await auth(api().patch(`/api/products/${other!._id}`)).send({ designNumber: 'D200', name: 'Renamed' }).expect(200);
+    } finally {
+      await Product.createIndexes();
+    }
+  });
+
+  it('migrates products from the old Kids category name to "Kids Unisex"', async () => {
+    const p = await createProduct({ designNumber: 'D300' });
+    await Product.updateOne({ _id: p._id }, { $set: { category: LEGACY_KIDS_UNISEX_CATEGORY } });
+    await runDataMigrations();
+    await runDataMigrations(); // idempotent
+    expect((await Product.findById(p._id).lean())!.category).toBe('Kids Unisex');
+    expect(await Product.countDocuments({ category: LEGACY_KIDS_UNISEX_CATEGORY })).toBe(0);
   });
 });
 
