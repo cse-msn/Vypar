@@ -25,6 +25,6 @@ description: Work on MNM Fashion reports & dashboard — sales (chart + top prod
 - Reports reflect the current DB state; since invoices/purchases snapshot their lines, historical figures stay stable.
 - When adding a metric, prefer a single aggregation pipeline over N queries; reuse date-range query parsing already in
   the route. Return the usual `{ data }` envelope.
-- **Low stock** = active product variant with `quantity <= lowStockThreshold` (default 3, set per variant). The Dashboard
-  lists only the lowest 20 but `lowStockCount` is the real total (`$facet` items + count — never `list.length` after a
-  `$limit`). Its "View all N" link opens `/reports?tab=inventory` (Reports reads `?tab=`), which lists every item.
+- **Low stock** = active product variant with `quantity <= lowStockThreshold` (default 3, set per variant). It is shown
+  **only** in Reports → Inventory (`GET /api/reports/inventory`, uncapped; `/reports?tab=inventory` opens that tab). The
+  owner asked for it to be removed from the Dashboard (Dec 2026) — don't re-add a low-stock card or dashboard field.

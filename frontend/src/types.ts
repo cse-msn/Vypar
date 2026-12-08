@@ -372,20 +372,7 @@ export interface DashboardSummary {
   outstandingReceivable: number;
   productCount: number;
   customerCount: number;
-  lowStockCount: number;
-  lowStock: LowStockRow[];
   recentInvoices: Invoice[];
-}
-
-export interface LowStockRow {
-  productId: string;
-  designNumber: string;
-  name: string;
-  color: string;
-  size: string;
-  sku?: string;
-  quantity: number;
-  threshold: number;
 }
 
 export interface PublicInvoice {

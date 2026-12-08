@@ -449,20 +449,20 @@ describe('Reports', () => {
     const res = await auth(api().get('/api/reports/dashboard')).expect(200);
     expect(res.body.data.salesToday.count).toBeGreaterThanOrEqual(1);
     expect(res.body.data.productCount).toBeGreaterThanOrEqual(1);
-    expect(Array.isArray(res.body.data.lowStock)).toBe(true);
+    // Low stock was removed from the dashboard; it lives in Reports → Inventory.
+    expect(res.body.data.lowStock).toBeUndefined();
+    expect(res.body.data.lowStockCount).toBeUndefined();
   });
 
-  it('counts every low-stock variant, not just the 20 listed', async () => {
+  it('inventory report lists every low-stock variant', async () => {
     const variants = Array.from({ length: 25 }, (_, i) => ({ color: `C${i}`, size: 'Free', quantity: 0 }));
     await auth(api().post('/api/products'))
       .send({ designNumber: 'D601', name: 'Low Kurti', sellingPrice: 900, b2bPrice: 900, b2cPrice: 1200, variants })
       .expect(201);
 
-    const dash = await auth(api().get('/api/reports/dashboard')).expect(200);
     const inv = await auth(api().get('/api/reports/inventory')).expect(200);
-    expect(dash.body.data.lowStock).toHaveLength(20);
-    expect(dash.body.data.lowStockCount).toBeGreaterThanOrEqual(25);
-    expect(dash.body.data.lowStockCount).toBe(inv.body.data.summary.lowStockCount);
+    expect(inv.body.data.summary.lowStockCount).toBeGreaterThanOrEqual(25);
+    expect(inv.body.data.lowStock).toHaveLength(inv.body.data.summary.lowStockCount);
   });
 });
 

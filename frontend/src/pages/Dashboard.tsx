@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import { ShoppingCart, Plus, AlertTriangle, ReceiptText, Package } from 'lucide-react';
+import { ShoppingCart, Plus, ReceiptText, Package } from 'lucide-react';
 import { useDashboard } from '@/hooks/reports';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -82,49 +82,6 @@ export default function Dashboard() {
       </section>
 
       {/* The day's work */}
-      <div className="grid gap-5 lg:grid-cols-2">
-        <Card>
-          <CardHeader className="flex-row items-center justify-between">
-            <CardTitle className="font-display flex items-center gap-2 text-lg font-semibold">
-              <AlertTriangle className="h-4 w-4 text-warning" /> Running low
-            </CardTitle>
-            {!!data?.lowStockCount && <Badge variant="warning">{data.lowStockCount}</Badge>}
-          </CardHeader>
-          <CardContent>
-            {isLoading ? (
-              <div className="space-y-2">{Array.from({ length: 4 }).map((_, i) => <Skeleton key={i} className="h-9" />)}</div>
-            ) : !data?.lowStock?.length ? (
-              <p className="py-6 text-center text-sm text-muted-foreground">Everything&rsquo;s well stocked.</p>
-            ) : (
-              <>
-                <ul className="divide-y">
-                  {data.lowStock.slice(0, 6).map((v) => (
-                    <li key={`${v.productId}-${v.color}-${v.size}`} className="flex items-center justify-between py-2.5 text-sm">
-                      <span className="min-w-0 truncate">
-                        <span className="font-medium">{v.designNumber}</span>
-                        <span className="text-muted-foreground"> · {v.color} / {v.size}</span>
-                      </span>
-                      <Badge variant={v.quantity === 0 ? 'destructive' : 'warning'}>
-                        {v.quantity === 0 ? 'Out of stock' : `${v.quantity} left`}
-                      </Badge>
-                    </li>
-                  ))}
-                </ul>
-                <div className="mt-1 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-                  {data.lowStockCount > 6 && (
-                    <Button asChild variant="link" className="h-auto p-0 text-sm">
-                      <Link to="/reports?tab=inventory">View all {data.lowStockCount}</Link>
-                    </Button>
-                  )}
-                  <Button asChild variant="link" className="h-auto p-0 text-sm">
-                    <Link to="/purchases/new">Record a purchase to restock</Link>
-                  </Button>
-                </div>
-              </>
-            )}
-          </CardContent>
-        </Card>
-
         <Card>
           <CardHeader className="flex-row items-center justify-between">
             <CardTitle className="font-display text-lg font-semibold">Latest bills</CardTitle>
@@ -170,7 +127,6 @@ export default function Dashboard() {
             )}
           </CardContent>
         </Card>
-      </div>
 
       {data && !isLoading && data.productCount === 0 && (
         <EmptyState

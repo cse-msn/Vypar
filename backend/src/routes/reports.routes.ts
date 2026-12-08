@@ -39,7 +39,7 @@ router.get(
     const startToday = dayjs().startOf('day').toDate();
     const startMonth = dayjs().startOf('month').toDate();
 
-    const [todayAgg, monthAgg, outstandingAgg, lowStock, recent, productCount, customerCount] =
+    const [todayAgg, monthAgg, outstandingAgg, recent, productCount, customerCount] =
       await Promise.all([
         Invoice.aggregate([
           { $match: { status: 'confirmed', date: { $gte: startToday } } },
@@ -53,26 +53,6 @@ router.get(
           { $match: { status: 'confirmed' } },
           { $group: { _id: null, total: { $sum: '$balance' } } },
         ]),
-        Product.aggregate([
-          { $match: { active: true } },
-          { $unwind: '$variants' },
-          { $match: { $expr: { $lte: ['$variants.quantity', '$variants.lowStockThreshold'] } } },
-          {
-            $project: {
-              _id: 0,
-              productId: '$_id',
-              designNumber: 1,
-              name: 1,
-              color: '$variants.color',
-              size: '$variants.size',
-              quantity: '$variants.quantity',
-              threshold: '$variants.lowStockThreshold',
-            },
-          },
-          { $sort: { quantity: 1 } },
-          // The card shows only the lowest few, but the count must be the real total (not capped at the list size).
-          { $facet: { items: [{ $limit: 20 }], total: [{ $count: 'n' }] } },
-        ]),
         Invoice.find({ status: 'confirmed' }).sort({ date: -1 }).limit(8).select('invoiceNumber customerSnapshot total balance paymentStatus date'),
         Product.countDocuments({ active: true }),
         Customer.countDocuments({ active: true }),
@@ -85,8 +65,6 @@ router.get(
         outstandingReceivable: round2(outstandingAgg[0]?.total ?? 0),
         productCount,
         customerCount,
-        lowStockCount: lowStock[0]?.total[0]?.n ?? 0,
-        lowStock: lowStock[0]?.items ?? [],
         recentInvoices: recent,
       },
     });
