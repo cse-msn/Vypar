@@ -451,6 +451,19 @@ describe('Reports', () => {
     expect(res.body.data.productCount).toBeGreaterThanOrEqual(1);
     expect(Array.isArray(res.body.data.lowStock)).toBe(true);
   });
+
+  it('counts every low-stock variant, not just the 20 listed', async () => {
+    const variants = Array.from({ length: 25 }, (_, i) => ({ color: `C${i}`, size: 'Free', quantity: 0 }));
+    await auth(api().post('/api/products'))
+      .send({ designNumber: 'D601', name: 'Low Kurti', sellingPrice: 900, b2bPrice: 900, b2cPrice: 1200, variants })
+      .expect(201);
+
+    const dash = await auth(api().get('/api/reports/dashboard')).expect(200);
+    const inv = await auth(api().get('/api/reports/inventory')).expect(200);
+    expect(dash.body.data.lowStock).toHaveLength(20);
+    expect(dash.body.data.lowStockCount).toBeGreaterThanOrEqual(25);
+    expect(dash.body.data.lowStockCount).toBe(inv.body.data.summary.lowStockCount);
+  });
 });
 
 describe('Storefront Catalog & Facets', () => {

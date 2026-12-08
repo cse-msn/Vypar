@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { format, startOfMonth } from 'date-fns';
 import { BarChart, Bar, ResponsiveContainer, XAxis, YAxis, Tooltip, CartesianGrid } from 'recharts';
 import { TrendingUp, Boxes, Wallet, FileText, Download, Truck, ShoppingBag } from 'lucide-react';
@@ -52,7 +53,10 @@ function Tile({ label, value, sub }: { label: string; value: string; sub?: strin
 }
 
 export default function Reports() {
-  const [tab, setTab] = useState<Tab>('sales');
+  // ?tab=inventory (e.g. from the Dashboard's "Running low" card) opens that tab directly.
+  const [params] = useSearchParams();
+  const requested = params.get('tab') as Tab | null;
+  const [tab, setTab] = useState<Tab>(requested && requested in TAB_LABELS ? requested : 'sales');
   const [from, setFrom] = useState(format(startOfMonth(new Date()), 'yyyy-MM-dd'));
   const [to, setTo] = useState(format(new Date(), 'yyyy-MM-dd'));
   const range = { from: from || undefined, to: to || undefined };

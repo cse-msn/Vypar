@@ -70,7 +70,8 @@ router.get(
             },
           },
           { $sort: { quantity: 1 } },
-          { $limit: 20 },
+          // The card shows only the lowest few, but the count must be the real total (not capped at the list size).
+          { $facet: { items: [{ $limit: 20 }], total: [{ $count: 'n' }] } },
         ]),
         Invoice.find({ status: 'confirmed' }).sort({ date: -1 }).limit(8).select('invoiceNumber customerSnapshot total balance paymentStatus date'),
         Product.countDocuments({ active: true }),
@@ -84,8 +85,8 @@ router.get(
         outstandingReceivable: round2(outstandingAgg[0]?.total ?? 0),
         productCount,
         customerCount,
-        lowStockCount: lowStock.length,
-        lowStock,
+        lowStockCount: lowStock[0]?.total[0]?.n ?? 0,
+        lowStock: lowStock[0]?.items ?? [],
         recentInvoices: recent,
       },
     });

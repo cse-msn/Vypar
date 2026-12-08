@@ -110,9 +110,16 @@ export default function Dashboard() {
                     </li>
                   ))}
                 </ul>
-                <Button asChild variant="link" className="mt-1 h-auto p-0 text-sm">
-                  <Link to="/purchases/new">Record a purchase to restock</Link>
-                </Button>
+                <div className="mt-1 flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+                  {data.lowStockCount > 6 && (
+                    <Button asChild variant="link" className="h-auto p-0 text-sm">
+                      <Link to="/reports?tab=inventory">View all {data.lowStockCount}</Link>
+                    </Button>
+                  )}
+                  <Button asChild variant="link" className="h-auto p-0 text-sm">
+                    <Link to="/purchases/new">Record a purchase to restock</Link>
+                  </Button>
+                </div>
               </>
             )}
           </CardContent>
