@@ -125,7 +125,6 @@ const schema = z.object({
   // Shopify-style merchandising / shipping / SEO
   compareAtPrice: z.string().optional(),
   status: z.string().optional(),
-  productType: z.string().optional(),
   tags: z.string().optional(),
   weight: z.string().optional(),
   weightUnit: z.string().optional(),
@@ -247,7 +246,6 @@ export default function ProductForm() {
         sellingPrice: product.sellingPrice ? String(product.sellingPrice) : '',
         compareAtPrice: product.compareAtPrice != null ? String(product.compareAtPrice) : '',
         status: product.status ?? 'active',
-        productType: product.productType ?? '',
         tags: (product.tags ?? []).join(', '),
         weight: product.weight != null ? String(product.weight) : '',
         weightUnit: product.weightUnit ?? 'kg',
@@ -376,7 +374,6 @@ export default function ProductForm() {
       // Merchandising / shipping / SEO
       compareAtPrice: toNum(values.compareAtPrice),
       status: values.status || 'active',
-      productType: values.productType || undefined,
       tags: (values.tags || '').split(',').map((t) => t.trim()).filter(Boolean),
       collections: collectionsSel,
       allowBackorder,
@@ -829,7 +826,6 @@ export default function ProductForm() {
               />
               <p className="mt-1 text-xs text-muted-foreground">Only Active products show on the online store.</p>
             </div>
-            <div><Label>Product type</Label><Input placeholder="e.g. Lehenga" {...register('productType')} /></div>
             <div>
               <Label>Compare-at price (MRP) ₹</Label>
               <Input type="text" inputMode="decimal" placeholder="struck-through price" onKeyDown={blockNonNumericKeys} onPaste={sanitizeNumericPaste} {...register('compareAtPrice')} />
