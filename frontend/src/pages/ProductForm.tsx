@@ -1,4 +1,4 @@
-import { useEffect, useState, type KeyboardEvent, type ClipboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type ClipboardEvent } from 'react';
 import { useForm, useFieldArray, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -149,6 +149,11 @@ const toNum = (s?: string) => {
   return Number.isNaN(n) ? undefined : n;
 };
 
+/** GST slabs offered on the form. Apparel: 5% below ₹2,500 (B2C price), 18% from ₹2,500 up. */
+const GST_RATES = [5, 18];
+const GST_HIGH_FROM = 2500;
+const gstForPrice = (price: number) => (price >= GST_HIGH_FROM ? 18 : 5);
+
 /** Sentinel for the Fabric dropdown's "None" item (Radix Select rejects ''). */
 const NO_FABRIC = '__none__';
 
@@ -225,6 +230,7 @@ export default function ProductForm() {
 
   useEffect(() => {
     if (product) {
+      lastB2cForTax.current = product.b2cPrice != null ? String(product.b2cPrice) : '';
       reset({
         designNumber: product.designNumber,
         name: product.name,
@@ -316,6 +322,17 @@ export default function ProductForm() {
   // Sub-category dropdown: apparel list for clothing, grouped Navratri list for jewellery.
   // The apparel-only attributes (dupatta, gher, …) stay keyed on `showApparelFields`.
   const selectedCategory = watch('category');
+
+  // Tax follows the B2C price: whenever the price changes, pick the GST slab for it. A slab picked by hand
+  // sticks until the price changes again. `lastB2cForTax` is primed on edit-load so a saved rate isn't overwritten.
+  const watchedB2c = watch('b2cPrice');
+  const lastB2cForTax = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (watchedB2c === lastB2cForTax.current) return;
+    lastB2cForTax.current = watchedB2c;
+    const price = Number(watchedB2c);
+    if (price > 0) setValue('taxRate', String(gstForPrice(price)), { shouldDirty: true });
+  }, [watchedB2c, setValue]);
   const showApparelFields = !!selectedCategory && APPAREL_CATEGORIES.includes(selectedCategory);
   const isJewellery = selectedCategory === JEWELLERY_CATEGORY;
   const showSubCategory = showApparelFields || isJewellery;
@@ -791,7 +808,28 @@ export default function ProductForm() {
             </div>
             <div><Label>HSN code</Label><Input placeholder="e.g. 6209" {...register('hsnCode')} /></div>
             <div><Label>Unit</Label><Input placeholder="Pcs" {...register('unit')} /></div>
-            <div><Label>Tax rate (GST %)</Label><Input type="number" inputMode="decimal" step="0.01" placeholder="e.g. 12" {...register('taxRate')} /></div>
+            <div>
+              <Label>Tax rate (GST %)</Label>
+              <Controller
+                control={control}
+                name="taxRate"
+                render={({ field }) => (
+                  <Select value={field.value || ''} onValueChange={field.onChange}>
+                    <SelectTrigger><SelectValue placeholder="Select GST" /></SelectTrigger>
+                    <SelectContent>
+                      {/* An older product may carry another rate (e.g. 12); keep it visible until changed. */}
+                      {field.value && !GST_RATES.map(String).includes(field.value) && (
+                        <SelectItem value={field.value}>{field.value}%</SelectItem>
+                      )}
+                      {GST_RATES.map((r) => (
+                        <SelectItem key={r} value={String(r)}>{r}%</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+              />
+              <p className="mt-1 text-xs text-muted-foreground">Auto-set from B2C price: 5% below ₹2,500, 18% from ₹2,500.</p>
+            </div>
             <div>
               <Label>Purchase price</Label>
               <Input
