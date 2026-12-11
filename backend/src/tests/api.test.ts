@@ -434,6 +434,34 @@ describe('Purchases', () => {
   });
 });
 
+describe('Fabrics', () => {
+  beforeAll(async () => {
+    await clearDatabase();
+    ({ auth } = await bootstrapOwner());
+  });
+
+  it('seeds the starter fabrics once, and a deleted one stays deleted', async () => {
+    await runDataMigrations();
+    let res = await auth(api().get('/api/fabrics')).expect(200);
+    expect(res.body.data.map((f: { name: string }) => f.name)).toEqual(['Cotton', 'Crepe', 'Georgette', 'Rayon']);
+
+    const rayon = res.body.data.find((f: { name: string }) => f.name === 'Rayon');
+    await auth(api().delete(`/api/fabrics/${rayon.id}`)).expect(200);
+    await runDataMigrations();
+    res = await auth(api().get('/api/fabrics')).expect(200);
+    expect(res.body.data.map((f: { name: string }) => f.name)).not.toContain('Rayon');
+  });
+
+  it('adds, renames and rejects case-insensitive duplicates', async () => {
+    const created = await auth(api().post('/api/fabrics')).send({ name: 'Silk' }).expect(201);
+    await auth(api().post('/api/fabrics')).send({ name: 'silk' }).expect(400);
+    await auth(api().post('/api/fabrics')).send({ name: '  ' }).expect(400);
+    const renamed = await auth(api().patch(`/api/fabrics/${created.body.data.id}`)).send({ name: 'Pure Silk' }).expect(200);
+    expect(renamed.body.data.name).toBe('Pure Silk');
+    await api().get('/api/fabrics').expect(401);
+  });
+});
+
 describe('Reports', () => {
   beforeAll(async () => {
     await clearDatabase();

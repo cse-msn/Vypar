@@ -3,10 +3,11 @@ import { logger } from '../utils/logger';
 // Import every model so each schema (and its indexes) is registered before we build them.
 import '../models/Collection';
 import '../models/Color';
-import '../models/Counter';
+import { Counter } from '../models/Counter';
 import '../models/Customer';
 import '../models/Discount';
 import '../models/Draft';
+import { Fabric, DEFAULT_FABRICS } from '../models/Fabric';
 import '../models/Invoice';
 import '../models/Order';
 import '../models/Payment';
@@ -57,6 +58,14 @@ export async function runDataMigrations(): Promise<void> {
     { $set: { category: 'Kids Unisex' } },
   );
   if (renamed.modifiedCount) logger.info(`Migration: renamed category on ${renamed.modifiedCount} product(s) to "Kids Unisex"`);
+
+  // Starter fabric list — seeded exactly once (a marker in Counter), so fabrics the owner later deletes
+  // don't come back on the next boot.
+  const marker = await Counter.findOneAndUpdate({ _id: 'seed:fabrics' }, { $setOnInsert: { seq: 1 } }, { upsert: true });
+  if (!marker) {
+    for (const name of DEFAULT_FABRICS) await Fabric.updateOne({ name }, { $setOnInsert: { name } }, { upsert: true });
+    logger.info(`Migration: seeded ${DEFAULT_FABRICS.length} fabrics`);
+  }
 }
 
 /**

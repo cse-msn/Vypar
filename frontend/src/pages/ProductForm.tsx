@@ -2,7 +2,7 @@ import { useEffect, useState, type KeyboardEvent, type ClipboardEvent } from 're
 import { useForm, useFieldArray, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Plus, Trash2, Save, ArrowLeft, Grid3x3, List } from 'lucide-react';
@@ -12,6 +12,8 @@ import { useProduct } from '@/hooks/products';
 import { useSuppliers } from '@/hooks/suppliers';
 import { useSizeGroups } from '@/hooks/sizeGroups';
 import { useColors } from '@/hooks/colors';
+import { useFabrics } from '@/hooks/fabrics';
+import { useAuth } from '@/context/AuthContext';
 import { useCollections } from '@/hooks/collections';
 import { PageHeader } from '@/components/PageHeader';
 import { MediaManager } from '@/components/MediaManager';
@@ -147,6 +149,9 @@ const toNum = (s?: string) => {
   return Number.isNaN(n) ? undefined : n;
 };
 
+/** Sentinel for the Fabric dropdown's "None" item (Radix Select rejects ''). */
+const NO_FABRIC = '__none__';
+
 const emptyVariant = { color: '', size: '', sku: '', quantity: '0', sellingPrice: '', costPrice: '', lowStockThreshold: '' };
 
 // Numeric-only guard for plain text inputs (type="text" so there are no spinner
@@ -182,6 +187,9 @@ export default function ProductForm() {
   const sizeGroupOptions = (sizeGroups ?? []).map((g) => g.name);
   const { data: colors } = useColors();
   const colorNames = (colors ?? []).map((c) => c.name);
+  const { data: fabrics } = useFabrics();
+  const fabricOptions = (fabrics ?? []).map((f) => f.name);
+  const { user } = useAuth();
   const { data: collections } = useCollections();
 
   const [customFields, setCustomFields] = useState<CustomField[]>([]);
@@ -753,7 +761,34 @@ export default function ProductForm() {
                 />
               </div>
             )}
-            <div><Label>Fabric</Label><Input {...register('fabric')} /></div>
+            <div>
+              <div className="flex items-baseline justify-between gap-2">
+                <Label>Fabric</Label>
+                {user?.role === 'owner' && (
+                  <Link to="/settings" className="text-xs text-muted-foreground hover:text-primary">Edit list</Link>
+                )}
+              </div>
+              <Controller
+                control={control}
+                name="fabric"
+                render={({ field }) => (
+                  // Radix Select can't hold an empty value, so "None" maps to a sentinel and back to ''.
+                  <Select value={field.value || ''} onValueChange={(v) => field.onChange(v === NO_FABRIC ? '' : v)}>
+                    <SelectTrigger><SelectValue placeholder="Select fabric" /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NO_FABRIC}>None</SelectItem>
+                      {/* Keep an existing product's saved value selectable even if it's no longer in the list. */}
+                      {field.value && !fabricOptions.includes(field.value) && (
+                        <SelectItem value={field.value}>{field.value}</SelectItem>
+                      )}
+                      {fabricOptions.map((f) => (
+                        <SelectItem key={f} value={f}>{f}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+              />
+            </div>
             <div><Label>HSN code</Label><Input placeholder="e.g. 6209" {...register('hsnCode')} /></div>
             <div><Label>Unit</Label><Input placeholder="Pcs" {...register('unit')} /></div>
             <div><Label>Tax rate (GST %)</Label><Input type="number" inputMode="decimal" step="0.01" placeholder="e.g. 12" {...register('taxRate')} /></div>

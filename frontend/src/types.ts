@@ -138,6 +138,14 @@ export interface SizeGroup {
   updatedAt: string;
 }
 
+export interface Fabric {
+  _id: string;
+  name: string;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface Color {
   _id: string;
   name: string;

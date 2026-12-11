@@ -19,6 +19,7 @@ import { User, type UserDoc } from '../models/User';
 import { Supplier } from '../models/Supplier';
 import { SizeGroup } from '../models/SizeGroup';
 import { Color } from '../models/Color';
+import { Fabric, DEFAULT_FABRICS } from '../models/Fabric';
 import { Customer } from '../models/Customer';
 import { Product, type ProductDoc } from '../models/Product';
 import { Invoice } from '../models/Invoice';
@@ -95,6 +96,7 @@ async function run() {
       Counter.deleteMany({}),
       SizeGroup.deleteMany({}),
       Color.deleteMany({}),
+      Fabric.deleteMany({}),
     ]);
   }
 
@@ -105,6 +107,10 @@ async function run() {
     await Color.updateOne({ name }, { $setOnInsert: { name } }, { upsert: true });
   }
   logger.info(`Ensured ${DEFAULT_COLORS.length} colours.`);
+  for (const name of DEFAULT_FABRICS) {
+    await Fabric.updateOne({ name }, { $setOnInsert: { name } }, { upsert: true });
+  }
+  logger.info(`Ensured ${DEFAULT_FABRICS.length} fabrics.`);
 
   // ── Size groups ──────────────────────────────────────────────────────────
   // Ratio-set templates used by the product grid. Upserted (idempotent) so re-running

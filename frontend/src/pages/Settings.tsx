@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Plus, UserCog, ShieldCheck, Ruler, Pencil, Trash2, Store, Palette } from 'lucide-react';
+import { Plus, UserCog, ShieldCheck, Ruler, Pencil, Trash2, Store, Palette, Shirt } from 'lucide-react';
 import { toast } from 'sonner';
 import { PageHeader } from '@/components/PageHeader';
 import { Button } from '@/components/ui/button';
@@ -17,7 +17,8 @@ import { qk } from '@/lib/queryKeys';
 import { useAuth } from '@/context/AuthContext';
 import { useSizeGroups, useCreateSizeGroup, useUpdateSizeGroup, useDeleteSizeGroup } from '@/hooks/sizeGroups';
 import { useColors, useCreateColor, useUpdateColor, useDeleteColor } from '@/hooks/colors';
-import type { Role, ShopDetails, SizeGroup, Color, User } from '@/types';
+import { useFabrics, useCreateFabric, useUpdateFabric, useDeleteFabric } from '@/hooks/fabrics';
+import type { Role, ShopDetails, SizeGroup, Color, Fabric, User } from '@/types';
 
 function Field({ label, value }: { label: string; value?: string | null }) {
   return (
@@ -129,6 +130,7 @@ export default function Settings() {
 
       {me?.role === 'owner' && <SizeGroupsCard />}
       {me?.role === 'owner' && <ColorsCard />}
+      {me?.role === 'owner' && <FabricsCard />}
 
       <Card className="mt-5">
         <CardHeader><CardTitle className="flex items-center gap-2 text-base"><ShieldCheck className="h-4 w-4" /> About</CardTitle></CardHeader>
@@ -480,6 +482,84 @@ function ColorDialog({ color, onClose }: { color: Color | null; onClose: () => v
           <div>
             <Label>Name</Label>
             <Input autoFocus placeholder="e.g. Royal Blue" value={name} onChange={(e) => setName(e.target.value)} />
+          </div>
+          <Button className="w-full" onClick={save} disabled={pending}>{pending && <Spinner className="h-4 w-4" />} Save</Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function FabricsCard() {
+  const { data: fabrics, isLoading } = useFabrics();
+  const del = useDeleteFabric();
+  const [editing, setEditing] = useState<Fabric | null | 'new'>(null);
+
+  const remove = async (c: Fabric) => {
+    if (!window.confirm(`Delete fabric "${c.name}"? This only removes the option; existing products are unaffected.`)) return;
+    try {
+      await del.mutateAsync(c._id);
+      toast.success('Fabric deleted');
+    } catch (err) {
+      toast.error(getApiError(err).message);
+    }
+  };
+
+  return (
+    <Card className="mt-5">
+      <CardHeader className="flex flex-row items-center justify-between space-y-0">
+        <CardTitle className="flex items-center gap-2 text-base"><Shirt className="h-4 w-4" /> Fabrics</CardTitle>
+        <Button size="sm" onClick={() => setEditing('new')}><Plus className="h-4 w-4" /> Add fabric</Button>
+      </CardHeader>
+      <CardContent>
+        {isLoading ? (
+          <LoadingScreen />
+        ) : !fabrics?.length ? (
+          <p className="py-4 text-sm text-muted-foreground">No fabrics yet. Add one to use it when creating products.</p>
+        ) : (
+          <div className="flex flex-wrap gap-2">
+            {fabrics.map((c) => (
+              <div key={c._id} className="flex items-center gap-1 rounded-full border bg-muted/40 py-1 pl-3 pr-1 text-sm">
+                <span className="font-medium">{c.name}</span>
+                <Button variant="ghost" size="icon" className="h-6 w-6" aria-label="Edit" onClick={() => setEditing(c)}><Pencil className="h-3.5 w-3.5" /></Button>
+                <Button variant="ghost" size="icon" className="h-6 w-6" aria-label="Delete" onClick={() => remove(c)} disabled={del.isPending}><Trash2 className="h-3.5 w-3.5 text-destructive" /></Button>
+              </div>
+            ))}
+          </div>
+        )}
+      </CardContent>
+      {editing && <FabricDialog fabric={editing === 'new' ? null : editing} onClose={() => setEditing(null)} />}
+    </Card>
+  );
+}
+
+function FabricDialog({ fabric, onClose }: { fabric: Fabric | null; onClose: () => void }) {
+  const create = useCreateFabric();
+  const update = useUpdateFabric(fabric?._id ?? '');
+  const [name, setName] = useState(fabric?.name ?? '');
+
+  const save = async () => {
+    if (!name.trim()) return toast.error('Name is required');
+    try {
+      if (fabric) await update.mutateAsync({ name: name.trim() });
+      else await create.mutateAsync({ name: name.trim() });
+      toast.success(fabric ? 'Fabric updated' : 'Fabric added');
+      onClose();
+    } catch (err) {
+      toast.error(getApiError(err).message);
+    }
+  };
+
+  const pending = create.isPending || update.isPending;
+
+  return (
+    <Dialog open onOpenChange={(v) => !v && onClose()}>
+      <DialogContent className="max-w-sm">
+        <DialogHeader><DialogTitle>{fabric ? 'Edit fabric' : 'Add fabric'}</DialogTitle></DialogHeader>
+        <div className="space-y-3">
+          <div>
+            <Label>Name</Label>
+            <Input autoFocus placeholder="e.g. Chanderi Silk" value={name} onChange={(e) => setName(e.target.value)} />
           </div>
           <Button className="w-full" onClick={save} disabled={pending}>{pending && <Spinner className="h-4 w-4" />} Save</Button>
         </div>

@@ -18,6 +18,7 @@ export const qk = {
 
   sizeGroups: ['sizeGroups'] as const,
   colors: ['colors'] as const,
+  fabrics: ['fabrics'] as const,
 
   orders: ['orders'] as const,
   orderList: (params?: unknown) => ['orders', 'list', params] as const,
